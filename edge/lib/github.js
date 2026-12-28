@@ -93,7 +93,7 @@ export function createGitHub(env) {
       }
       return assets;
     },
-    /** Upload (replacing an asset of the same name). `bytes` may be a Uint8Array or a ReadableStream. */
+    /** Upload (replacing an asset of the same name). `bytes` may be a Uint8Array, a ReadableStream, or a function returning a fresh stream (retried uploads). */
     async uploadAsset(release, name, bytes, contentType = "application/octet-stream", contentLength) {
       return withRetry(async () => {
         const existing = (await this.listAssets(release)).find((a) => a.name === name);
@@ -104,8 +104,9 @@ export function createGitHub(env) {
         let res;
         try {
           // streaming bodies need duplex in Node (tests) — workerd accepts the same flag
-          const streaming = typeof ReadableStream !== "undefined" && bytes instanceof ReadableStream;
-          res = await fetch(`${uploadBase}?name=${encodeURIComponent(name)}`, { method: "POST", headers: hdrs, body: bytes, ...(streaming ? { duplex: "half" } : {}) });
+          const body = typeof bytes === "function" ? bytes() : bytes;
+          const streaming = typeof ReadableStream !== "undefined" && body instanceof ReadableStream;
+          res = await fetch(`${uploadBase}?name=${encodeURIComponent(name)}`, { method: "POST", headers: hdrs, body, ...(streaming ? { duplex: "half" } : {}) });
         } catch (err) {
           throw new GitHubError(503, `GitHub asset upload failed: ${err?.message || err}`);
         }

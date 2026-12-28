@@ -58,6 +58,23 @@ function isTransient(err) {
   return err instanceof InstaBoxError && (err.code === "network_error" || err.code === "host_unavailable" || err.status >= 500 && err.code !== "no_capacity");
 }
 
+/** Copy a byte source into a writable stream; resolves when complete, rejects on any error. */
+async function pumpRanges(src, writable) {
+  const writer = writable.getWriter();
+  const reader = src.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      await writer.write(value);
+    }
+    await writer.close();
+  } catch (err) {
+    await writer.abort(err).catch(() => {});
+    throw err;
+  }
+}
+
 /** What InstaBox currently has (for diagnosing vanished sandboxes). */
 async function machineSnapshot(ib, mid) {
   try {
@@ -792,8 +809,24 @@ export class RenderKitQueue {
         const ext = job.outputExt || "mp4";
         const size = Number(String((await this.ib.exec(mid, `stat -c%s /data/job/out/out.${ext} 2>/dev/null || echo 0`, { timeoutSeconds: 20 })).stdout || "").trim()) || 0;
         if (size < 1000) throw Object.assign(new Error(`Rendered file is missing or too small (${size} bytes).`), { code: "output_missing" });
-        const body = size > 16 * 1024 * 1024 ? this.ib.fileStreamRanged(mid, `/data/job/out/out.${ext}`, size) : (await this.ib.fileStream(mid, `/data/job/out/out.${ext}`)).body;
-        const asset = await gh.uploadAsset(release, `${job.id}.${ext}`, body, OUT_CONTENT[ext] || "application/octet-stream", size);
+        // Large files: ranged chunks from the machine, pumped through a FixedLengthStream so the upload to
+        // GitHub carries an exact Content-Length (GitHub rejects chunked upload bodies). The factory lets a
+        // retried upload start over with a fresh stream.
+        const bigThreshold = Number(this.env.BIG_ASSET_BYTES) || 16 * 1024 * 1024; // test knob
+        const big = size > bigThreshold && typeof FixedLengthStream !== "undefined";
+        let pumps = [];
+        const bodyFactory = () => {
+          const { readable, writable } = new FixedLengthStream(size);
+          pumps.push(pumpRanges(this.ib.fileStreamRanged(mid, `/data/job/out/out.${ext}`, size), writable));
+          return readable;
+        };
+        const body = big ? bodyFactory : (await this.ib.fileStream(mid, `/data/job/out/out.${ext}`)).body;
+        const asset = await gh.uploadAsset(release, `${job.id}.${ext}`, big ? bodyFactory : body, OUT_CONTENT[ext] || "application/octet-stream", size);
+        if (big) {
+          const results = await Promise.allSettled(pumps);
+          const failed = results.find((r) => r.status === "rejected");
+          if (failed) throw Object.assign(new Error(`Asset stream failed: ${failed.reason?.message || failed.reason}`), { code: "publish_stream_failed" });
+        }
         let posterUrl = null;
         if (ext === "mp4") {
           const psize = Number(String((await this.ib.exec(mid, "stat -c%s /data/job/out/poster.jpg 2>/dev/null || echo 0", { timeoutSeconds: 20 })).stdout || "").trim()) || 0;
