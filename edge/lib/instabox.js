@@ -112,6 +112,10 @@ export function createInstaBox(env) {
     fileStream(id, path, timeoutMs = 0) {
       return call("GET", `/machines/${id}/files/content`, { query: { path }, raw: true, timeoutMs });
     },
+    /** One byte range of a file as a raw 206 Response (see fileStreamRanged for the range semantics). */
+    readRange(id, path, start, end, etag = null, timeoutMs = 120000) {
+      return call("GET", `/machines/${id}/files/content`, { query: { path }, headers: { Range: `bytes=${start}-${end}`, ...(etag ? { "If-Range": etag } : {}) }, raw: true, timeoutMs });
+    },
     /**
      * Large-file download as a ReadableStream of ranged chunks (InstaBox serves `Accept-Ranges: bytes`
      * with an ETag). Single-stream downloads of ~100 MB+ were dropped ("Network connection lost");

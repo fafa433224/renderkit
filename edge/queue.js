@@ -862,7 +862,8 @@ export class RenderKitQueue {
     h.leaseUntil = Date.now() + leaseMs;
     h.pickedUp = h.pickedUp || Date.now();
     this.putJob(job);
-    return { jobId: job.id, machineId: job.machineId, ext: job.outputExt || "mp4", size: h.size, releaseTag: this.L.releaseTag, contentType: OUT_CONTENT[job.outputExt || "mp4"] || "application/octet-stream" };
+    const ext = job.outputExt || "mp4";
+    return { jobId: job.id, machineId: job.machineId, ext, path: `/data/job/out/out.${ext}`, size: h.size, releaseTag: this.L.releaseTag, contentType: OUT_CONTENT[ext] || "application/octet-stream" };
   }
 
   async publishResult({ id, ok, asset, error }) {

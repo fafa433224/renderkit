@@ -92,17 +92,68 @@ async function uploadHandoff(env, { maxBytes = Infinity, leaseMs = 12 * 60_000, 
     const ib = createInstaBox(env);
     const gh = createGitHub(env);
     const release = await gh.ensureRenderRelease(job.releaseTag);
-    const src = await ib.fileStream(job.machineId, `/data/job/out/out.${job.ext}`, 10 * 60_000);
-    const asset = await gh.uploadAsset(release, `${job.jobId}.${job.ext}`, src.body, job.contentType, job.size);
+    // Ranged chunks (8 MiB, each retried) are copied straight into the upload body by pipeTo — no JS
+    // buffering — through a FixedLengthStream so GitHub gets an exact Content-Length.
+    const { readable, writable } = new FixedLengthStream(job.size);
+    const upload = gh.uploadAsset(release, `${job.jobId}.${job.ext}`, readable, job.contentType, job.size, { retries: 1 });
+    upload.catch((err) => writable.abort(err).catch(() => {}));
+    const pumped = pumpRanged(ib, job, writable).catch((err) => {
+      writable.abort(err).catch(() => {});
+      throw err;
+    });
+    const [, asset] = await Promise.all([pumped, upload]);
     await rpc(env, "publishResult", { id: job.jobId, ok: true, asset: { id: asset.id, name: asset.name, browser_download_url: asset.browser_download_url } });
-    console.log(`job ${job.jobId}: ${(job.size / 1048576).toFixed(1)} MB uploaded through the Worker in ${Math.round((Date.now() - t0) / 1000)} s`);
-    return { ok: true, jobId: job.jobId, bytes: job.size, seconds: Math.round((Date.now() - t0) / 1000) };
+    const seconds = Math.round((Date.now() - t0) / 1000);
+    console.log(`job ${job.jobId}: ${(job.size / 1048576).toFixed(1)} MB uploaded through the Worker in ${seconds} s (${(job.size / 1048576 / Math.max(1, seconds)).toFixed(1)} MB/s)`);
+    return { ok: true, jobId: job.jobId, bytes: job.size, seconds };
   } catch (err) {
-    console.error(`job ${job.jobId}: Worker-side upload failed: ${err?.message || err}`);
+    console.error(`job ${job.jobId}: Worker-side upload failed after ${Math.round((Date.now() - t0) / 1000)} s: ${err?.message || err}`);
     const error = `${err?.code ? `${err.code}: ` : ""}${err?.message || err}`;
     await rpc(env, "publishResult", { id: job.jobId, ok: false, error }).catch(() => null);
     return { ok: false, error };
   }
+}
+
+const RANGE_CHUNK = 8 * 1024 * 1024; // Worker-side upload chunk
+
+/** Copy the output to `writable` range by range; close at the end. A range that keeps failing aborts the upload. */
+async function pumpRanged(ib, job, writable) {
+  let etag = null;
+  const t0 = Date.now();
+  let n = 0;
+  for (let offset = 0; offset < job.size; offset += RANGE_CHUNK) {
+    const end = Math.min(job.size - 1, offset + RANGE_CHUNK - 1);
+    const want = end - offset + 1;
+    let done = false;
+    for (let attempt = 1; attempt <= 4 && !done; attempt++) {
+      let res;
+      try {
+        res = await ib.readRange(job.machineId, job.path, offset, end, etag);
+      } catch (err) {
+        if (attempt === 4) throw new Error(`range ${offset}-${end}: ${err.message}`);
+        await sleep(500 * attempt);
+        continue;
+      }
+      if (res.status !== 206) {
+        if (attempt === 4) throw new Error(`range ${offset}-${end}: HTTP ${res.status}`);
+        await sleep(500 * attempt);
+        continue;
+      }
+      etag = etag || res.headers.get("etag");
+      const len = Number(res.headers.get("content-length"));
+      if (len && len !== want) throw new Error(`range ${offset}-${end}: short read (${len} bytes)`);
+      try {
+        // A failed pipe may have written part of the range: the body can no longer match its length, so the upload restarts as a whole.
+        await res.body.pipeTo(writable, { preventClose: true });
+        done = true;
+      } catch (err) {
+        throw new Error(`range ${offset}-${end}: stream broke after ${(offset / 1048576).toFixed(0)} MB (${err.message})`);
+      }
+    }
+    n++;
+    if (n % 4 === 0 || end === job.size - 1) console.log(`job ${job.jobId}: upload ${Math.round(((end + 1) / job.size) * 100)}% (${((end + 1) / 1048576).toFixed(0)} MB, ${((end + 1) / 1048576 / Math.max(0.1, (Date.now() - t0) / 1000)).toFixed(1)} MB/s)`);
+  }
+  await writable.close();
 }
 
 /** Pump the queue and finish a pending Worker-side upload when it is small enough to complete in this context. */

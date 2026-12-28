@@ -98,7 +98,7 @@ export function createGitHub(env) {
       return assets;
     },
     /** Upload (replacing an asset of the same name). `bytes` may be a Uint8Array, a ReadableStream, or a function returning a fresh stream (retried uploads). */
-    async uploadAsset(release, name, bytes, contentType = "application/octet-stream", contentLength) {
+    async uploadAsset(release, name, bytes, contentType = "application/octet-stream", contentLength, { retries = 3 } = {}) {
       return withRetry(async () => {
         const existing = (await this.listAssets(release)).find((a) => a.name === name);
         if (existing) await req("DELETE", `/repos/${repo}/releases/assets/${existing.id}`);
@@ -115,8 +115,12 @@ export function createGitHub(env) {
           throw new GitHubError(503, `GitHub asset upload failed: ${err?.message || err}`);
         }
         if (!res.ok) throw new GitHubError(res.status, `GitHub asset upload → ${res.status}: ${(await res.text()).slice(0, 200)}`);
-        return res.json();
-      });
+        try {
+          return await res.json();
+        } catch (err) {
+          throw new GitHubError(502, `GitHub asset upload: answer could not be read: ${err?.message || err}`);
+        }
+      }, retries);
     },
     async readTextFile(path) {
       return withRetry(async () => {
