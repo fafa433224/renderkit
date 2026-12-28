@@ -158,12 +158,14 @@ function validateSceneParams(id, raw, warnings) {
 
 function resolveScene(raw, warnings) {
   const legacyShader = typeof raw.visual?.scene === "string" ? raw.visual.scene.trim() : "";
-  const shader = typeof raw.shader === "string" ? raw.shader.trim() : legacyShader;
-  const sceneId = typeof raw.scene === "string" ? raw.scene.trim() : "";
-  const html = typeof raw.html === "string" ? raw.html : "";
-  const js = typeof raw.js === "string" ? raw.js : "";
-  const css = typeof raw.css === "string" ? raw.css : "";
-  const paramsRaw = isPlainObject(raw.sceneParams) ? raw.sceneParams : {};
+  // scene: "preset-id" (flat form with sceneParams) OR { id: "preset-id", params: { … } } (nested form) — both accepted
+  const sceneObj = isPlainObject(raw.scene) ? raw.scene : null;
+  const shader = typeof raw.shader === "string" ? raw.shader.trim() : typeof sceneObj?.shader === "string" ? sceneObj.shader.trim() : legacyShader;
+  const sceneId = sceneObj ? String(sceneObj.id ?? sceneObj.name ?? sceneObj.type ?? "").trim() : typeof raw.scene === "string" ? raw.scene.trim() : "";
+  const html = typeof raw.html === "string" ? raw.html : sceneObj && typeof sceneObj.html === "string" ? sceneObj.html : "";
+  const js = typeof raw.js === "string" ? raw.js : sceneObj && typeof sceneObj.js === "string" ? sceneObj.js : "";
+  const css = typeof raw.css === "string" ? raw.css : sceneObj && typeof sceneObj.css === "string" ? sceneObj.css : "";
+  const paramsRaw = Object.assign({}, isPlainObject(raw.sceneParams) ? raw.sceneParams : {}, isPlainObject(sceneObj?.params) ? sceneObj.params : {});
 
   if (sceneId && sceneId !== "custom" && !SCENE_IDS.includes(sceneId)) {
     const hint = closest(sceneId, [...SCENE_IDS, "custom"]);
@@ -297,7 +299,10 @@ function resolveSfx(raw, duration, warnings) {
     };
     if (def.params) {
       for (const k of Object.keys(def.params)) {
-        if (e[k] !== undefined && Number.isFinite(Number(e[k]))) ev[k] = Number(e[k]);
+        if (e[k] === undefined || e[k] === null) continue;
+        // numeric extras, or documented enum words (e.g. whoosh shape: "updown")
+        if (Number.isFinite(Number(e[k])) && typeof e[k] !== "string" && typeof e[k] !== "object") ev[k] = Number(e[k]);
+        else if (typeof e[k] === "string" && /^[a-z0-9_-]{1,24}$/i.test(e[k].trim())) ev[k] = e[k].trim().toLowerCase();
       }
     }
     out.push(ev);
@@ -505,13 +510,15 @@ function resolveWatermark(raw) {
 }
 
 /** Cost model (calibrated on InstaBox 4 vCPU, SwiftShader / Skia CPU). */
-export function estimateRender(spec, lim = {}) {
+export function estimateRender(spec, lim = {}, calibratedK = null) {
   const L = lim.limits ? lim.limits() : lim;
-  const pixels = spec.width * spec.height * spec.quality.supersample * spec.quality.supersample;
+  const K = Number.isFinite(calibratedK) && calibratedK > 0 ? calibratedK : 2.7e-5;
+  const audioOnly = spec.scene.id === "audio";
+  const pixels = audioOnly ? 0 : spec.width * spec.height * spec.quality.supersample * spec.quality.supersample;
   const cost = spec.scene.id === "glsl" ? 8 : spec.scene.id === "custom" ? 1.4 : SCENES[spec.scene.id]?.cost || 1;
-  const frames = Math.max(1, Math.round(spec.fps * spec.duration));
+  const frames = audioOnly ? 0 : Math.max(1, Math.round(spec.fps * spec.duration));
   const captureOverhead = spec.quality.capture === "jpeg" ? 8 : 11;
-  const msPerFrame = captureOverhead + pixels * 3.0e-8 * cost;
+  const msPerFrame = captureOverhead + pixels * K * cost; // K ≈ 2.7e-5 ms per pixel (≈ 25 ms per 720p frame, cost 1)
   const pages = spec.quality.pages;
   const parallel = 1 + (pages - 1) * 0.72;
   const frameMinutes = (frames * msPerFrame) / parallel / 60000;
@@ -522,7 +529,8 @@ export function estimateRender(spec, lim = {}) {
   const renderMinutes = Math.max(frameMinutes, encodeMinutes) + audioMinutes;
   const totalMinutes = renderMinutes + overheadMinutes;
   const maxJob = L.maxJobMinutes || 45;
-  const maxSeconds = spec.fps > 0 ? Math.max(0.5, ((maxJob - overheadMinutes - audioMinutes) * parallel * 60000) / (frames / spec.duration * msPerFrame) || spec.duration) : spec.duration;
+  const perSecondMs = frames / spec.duration * msPerFrame;
+  const maxSeconds = audioOnly || perSecondMs <= 0 ? L.maxClipSeconds || 120 : Math.max(0.5, ((maxJob - overheadMinutes - audioMinutes) * parallel * 60000) / perSecondMs);
   return {
     frames, pixels, costFactor: cost, msPerFrame: Math.round(msPerFrame * 10) / 10, pages,
     renderMinutes: Math.round(renderMinutes * 100) / 100, totalMinutes: Math.round(totalMinutes * 100) / 100,
@@ -558,7 +566,9 @@ export function validateSpec(raw, opts = {}) {
   const duration = raw.duration === undefined ? 5 : numField(raw.duration, 0.5, maxClip, "duration");
 
   const quality = resolveQuality(raw, warnings);
-  const scene = resolveScene(raw, warnings);
+  const output = enumField(raw.output, OUTPUTS, "output", "mp4");
+  const audioOnly = output !== "mp4";
+  const scene = audioOnly && !raw.scene && !raw.shader && !raw.html && !raw.js && !raw.visual?.scene ? { id: "audio", params: {}, shader: "", html: "", css: "", js: "" } : resolveScene(raw, warnings);
   const text = resolveText(raw, scene.id);
   const voiceover = resolveVoiceover(raw, duration, warnings);
   const captions = resolveCaptions(raw, !!voiceover);
@@ -580,9 +590,8 @@ export function validateSpec(raw, opts = {}) {
   const truePeak = optNum(audio.master?.truePeak ?? audio.truePeak, -6, 0, "audio.master.truePeak", -1);
   const mute = audio.mute === true;
   if (mute && (sfx.length || music || voiceover)) warnings.push('audio.mute=true silences music/SFX but keeps voiceover; set "voiceover" off to mute speech too.');
-  const transition = resolveTransition(raw, duration);
-  const output = enumField(raw.output, OUTPUTS, "output", "mp4");
-  if (output !== "mp4") {
+  const transition = audioOnly ? { in: { type: "cut", duration: 0 }, out: { type: "cut", duration: 0 } } : resolveTransition(raw, duration);
+  if (audioOnly) {
     if (post.fadeIn || post.fadeOut || post.letterbox) warnings.push("post fades/letterbox have no effect on audio-only output.");
   }
   const watermark = resolveWatermark(raw);
@@ -592,7 +601,7 @@ export function validateSpec(raw, opts = {}) {
   };
   if (!hook.requireNonBlankFrame0) warnings.push("Frame-0 non-blank contract disabled.");
   const seed = raw.seed !== undefined ? intField(raw.seed, 0, 4294967295, "seed") : null;
-  const titleDefault = scene.id === "custom" ? "Custom scene" : scene.id === "glsl" ? "GLSL shader" : scene.id.replace(/-/g, " ");
+  const titleDefault = scene.id === "custom" ? "Custom scene" : scene.id === "glsl" ? "GLSL shader" : scene.id === "audio" ? "Soundtrack" : scene.id.replace(/-/g, " ");
   const title = cleanText(raw.title, SIZE_LIMITS.title) || (output !== "mp4" ? `${titleDefault} (audio)` : titleDefault);
   const concept = cleanText(raw.concept, SIZE_LIMITS.concept) || "Procedural audiovisual render";
   const tagsRaw = Array.isArray(raw.tags) ? raw.tags : typeof raw.tags === "string" ? raw.tags.split(",") : [];
@@ -606,7 +615,7 @@ export function validateSpec(raw, opts = {}) {
     title, concept, tags, aspect, width, height, fps, duration, quality,
     scene: { id: scene.id, params: scene.params, shader: scene.shader, html: scene.html, css: scene.css, js: scene.js },
     text, captions, post, watermark,
-    audio: { bpm, music, sfx, mix, lufs, truePeak, mute },
+    audio: { bpm, music, sfx, mix, lufs, truePeak, mute, auto: audio.auto !== false },
     voiceover, rhythm, transition, output, hook, seed,
   };
   const estimate = estimateRender(spec, L);

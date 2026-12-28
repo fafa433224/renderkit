@@ -1,900 +1,418 @@
 /**
- * RenderKit v1 — Cloudflare Worker Control Plane (Plane A)
- * Single Agent-facing HTTPS URL for MCP Streamable HTTP, REST /render, /status/:jobId, and /llms.txt.
- *
- * Required Secrets (via `wrangler secret put`):
- * - INSTABOX_API_KEY
- * - GH_PAT
- * - GITHUB_REPO   (e.g. "owner/renderkit")
- * - SNAPSHOT_ID   (e.g. "renderkit-v1")
- *
- * Required KV Binding:
- * - RENDERKIT_KV
+ * RenderKit v2 — Cloudflare Worker entry (Plane A).
+ * One URL = Studio SPA (static assets) + REST + MCP (Streamable HTTP) + manuals.
+ * All state lives in the RenderKitQueue Durable Object (see queue.js).
  */
+import { RenderKitQueue } from "./queue.js";
+import { ASPECTS, CAPTION_POSITIONS, CAPTION_STYLES, KOKORO_VOICES, OUTPUTS, PALETTE_IDS, PRODUCT, QUALITY_PRESETS, VERSION, limits } from "./lib/config.js";
+import { ApiError, agentName, errorBody, jsonResponse, readJsonBody, textResponse, userDigest } from "./lib/util.js";
+import { estimateRender, validateFilm, validateSpec } from "./lib/validate.js";
+import { buildFullManual, buildManual } from "./lib/manual.js";
+import { createMcp, createSessions } from "./lib/mcp.js";
+import { TOOLS, callTool } from "./lib/tools.js";
+import { buildOpenApi } from "./lib/openapi.js";
+import { COMMON_SCENE_PARAMS, SCENES, SCENE_IDS } from "../worker/lib/scene_index.js";
+import { SFX_CATALOG, SFX_GROUPS } from "../worker/lib/sfx_catalog.js";
+import { BASS_INSTRUMENTS, DRUM_PATTERNS, LEAD_INSTRUMENTS, MODES, MUSIC_STYLES, MUSIC_STYLE_IDS, PAD_INSTRUMENTS } from "../worker/lib/music_styles.js";
+import { RUNTIME_HASH, RUNTIME_VERSION } from "./runtime-bundle.js";
 
-const INSTABOX_API_BASE = "https://api.instabox.sh/v1";
-const GITHUB_API_BASE = "https://api.github.com";
-const MAX_GITHUB_ASSET_BYTES = 2 * 1024 * 1024 * 1024; // 2 GiB GitHub Releases asset cap
-const HARD_TIMEOUT_MS = 25 * 60 * 1000; // 25 minutes
-const KEEPALIVE_INTERVAL_MS = 10 * 60 * 1000; // 10 minutes (anti-30m idle pause)
-const POLL_INTERVAL_MS = 5000; // 5 seconds
-const EGRESS_WARN_BYTES = 50 * 1024 * 1024 * 1024; // 50 GiB/month warning threshold
+export { RenderKitQueue };
 
-const RENDER_VIDEO_TOOL = {
-  name: "render_video",
-  description:
-    "Render a deterministic, code-to-video + SuperCollider NRT audio + Kokoro TTS job on RenderKit's InstaBox Free Tier farm.",
-  inputSchema: {
-    type: "object",
-    properties: {
-      title: { type: "string", description: "Display title for the gallery entry" },
-      concept: { type: "string", description: "One sentence the video communicates (One Idea, One Video)" },
-      beats: { type: "number", default: 3, description: "Number of visual beats (recommended <= 4)" },
-      aspect: { type: "string", enum: ["9:16", "16:9", "1:1"], default: "16:9" },
-      html: { type: "string", description: "Scene HTML (required unless visual.scene is provided)" },
-      css: { type: "string" },
-      js: { type: "string" },
-      width: { type: "number", default: 1280 },
-      height: { type: "number", default: 720 },
-      fps: { type: "number", default: 30 },
-      duration: { type: "number", default: 5 },
-      gpu: { type: "boolean", default: false, description: "Must be false on InstaBox Free Tier (returns 402 if true)" },
-      hook: {
-        type: "object",
-        description: "Three-Second Contract metadata (non-blank frame 0 + open loop + t=0 audio transient)",
-        properties: {
-          openLoop: { type: "string" },
-          requireNonBlankFrame0: { type: "boolean", default: true },
-        },
-      },
-      rhythm: {
-        type: "object",
-        properties: {
-          cutTimes: { type: "array", items: { type: "number" } },
-          accelerando: {
-            type: "object",
-            properties: {
-              start: { type: "number" },
-              end: { type: "number" },
-              from: { type: "number" },
-              to: { type: "number" },
-            },
-          },
-          beatLock: { type: "boolean", default: true },
-        },
-      },
-      visual: {
-        type: "object",
-        properties: {
-          scene: { type: "string", description: "GLSL fragment shader or procedural scene code" },
-          params: { type: "object" },
-          typography: {
-            type: "object",
-            properties: {
-              headline: { type: "string" },
-              subline: { type: "string" },
-              reveal: { type: "string", enum: ["stagger", "spring", "wipe"], default: "spring" },
-            },
-          },
-        },
-      },
-      timeline: {
-        type: "array",
-        description: "Shared timeline events injected as window.__EVENTS__ and scheduled in SuperCollider",
-        items: {
-          type: "object",
-          properties: {
-            time: { type: "number" },
-            type: { type: "string" },
-            intensity: { type: "number" },
-            synth: { type: "string" },
-            freq: { type: "number" },
-            dur: { type: "number" },
-          },
-        },
-      },
-      voiceover: {
-        type: "object",
-        properties: {
-          text: { type: "string" },
-          voice: { type: "string", default: "af_heart" },
-        },
-      },
-      audio: {
-        type: "object",
-        properties: {
-          scd: { type: "string", description: "SuperCollider score DSL" },
-          bpm: { type: "number", default: 120 },
-          graph: {
-            type: "array",
-            description: "Composable audio primitives (granular, physical, fm, spectral, procedural_ir, synthdef)",
-            items: { type: "object" },
-          },
-        },
-      },
-    },
-    required: ["html"],
-  },
-};
+const ORIGIN_ALLOW = [
+  "claude.ai", "claude.com", "anthropic.com", "claudeusercontent.com", "cursor.sh", "cursor.com", "cursor-cdn.com", "anysphere.co",
+  "github.com", "github.dev", "githubusercontent.com", "vscode.dev", "visualstudio.com", "windsurf.com", "codeium.com",
+  "gemini.google.com", "aistudio.google.com", "ai.google.dev", "notebooklm.google.com", "cloud.google.com", "google.com",
+  "openai.com", "chatgpt.com", "chat.openai.com", "platform.openai.com", "developers.openai.com", "copilot.microsoft.com", "microsoft.com",
+  "localhost", "127.0.0.1", "workers.dev", "github.io",
+];
+const TERMINAL = new Set(["done", "failed", "timeout", "cancelled"]);
+const sessions = createSessions();
+const cache = { meta: null, at: 0 };
 
-function corsHeaders(extra = {}) {
+function cors(extra = {}) {
   return {
     "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization, Mcp-Session-Id",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID, X-Requested-With, Idempotency-Key",
+    "Access-Control-Expose-Headers": "Mcp-Session-Id, MCP-Protocol-Version, Retry-After",
+    "Access-Control-Max-Age": "86400",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "SAMEORIGIN",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
     ...extra,
   };
 }
 
-function jsonResponse(body, status = 200, extraHeaders = {}) {
-  return new Response(JSON.stringify(body, null, 2), {
-    status,
-    headers: corsHeaders({
-      "Content-Type": "application/json; charset=utf-8",
-      ...extraHeaders,
-    }),
-  });
-}
-
-function buildLlmsTxt(origin, env) {
-  const repo = env.GITHUB_REPO || "<owner>/<repo>";
-  return `# RenderKit v1 — Agent Manual
-
-Single Endpoint URL: ${origin}
-GitHub Repository: ${repo}
-
-## Endpoints
-- GET  /llms.txt        This manual
-- POST /mcp             MCP Streamable HTTP JSON-RPC (initialize, tools/list, tools/call)
-- POST /render          REST submission (returns 202 { jobId, statusUrl })
-- GET  /status/:jobId   Poll job state from KV until state === "done"
-- GET  /health          Health check
-
-## InstaBox Free Tier Limits & Guardrails
-- Concurrency: 1 machine at a time. Concurrent POST /render returns 429.
-- Compute: 4 vCPU, 8 GiB RAM, 20 GiB /data persistent disk, NO GPU.
-- GPU requests ("gpu": true) are rejected with HTTP 402.
-- Default sizing: 1280x720 (or 720x1280 for 9:16), 30 fps, 5s duration.
-- Anti-idle keepalive: Worker sends no-op exec every 10 minutes.
-- Hard timeout: 25 minutes per job.
-- Ephemeral compute: InstaBox machine is ALWAYS deleted after streaming MP4 to GitHub Releases.
-
-## Deterministic Virtual Clock & Shared Timeline Contract
-Your scene executes inside Headless Chrome (Vulkan CPU rasterization) with:
-- window.__RK__ = { width, height, fps, duration, frame, time }
-- window.__SEEK__(frame) seeks Web Animations API + calls window.renderFrame(time, frame, __RK__)
-- window.__EVENTS__ contains timeline audio/visual events synchronized with SuperCollider
-- window.__CUTS__ contains expanded beatLock / accelerando cut timestamps
-- window.__SEED__ is a deterministic 32-bit hash derived from jobId
-
-## Viral-Ready Contract (No Templates, Pure Computation)
-1. Three-Second Contract: Frame 0 must be visually complete (never blank) + audio transient at t=0.
-2. One Idea, One Video: Set "concept" (1 sentence) and keep beats <= 4.
-3. Aspect-Aware Framing: Declare "aspect" ("9:16", "16:9", "1:1"); keep text inside safe zones.
-4. Clean Audio Chain: SuperCollider NRT renders with Median -> LeakDC -> Resample -> level-weighted tanh -> JPverb -> Compander -> Limiter(0.96, 0.01) -> LeakDC.
-
-## Example REST Request
-curl -X POST ${origin}/render \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "title": "Kinetic Resonance",
-    "concept": "Explain harmonic interference in 5 seconds.",
-    "aspect": "9:16",
-    "width": 720,
-    "height": 1280,
-    "fps": 30,
-    "duration": 5,
-    "html": "<canvas id=\\"c\\"></canvas>",
-    "rhythm": { "accelerando": { "start": 0.6, "end": 4.5, "from": 0.8, "to": 0.2 }, "beatLock": true },
-    "audio": { "bpm": 128, "graph": [{ "type": "rk_impact", "time": 0, "freq": 55 }] }
-  }'
-`;
-}
-
-function validateAndNormalizePayload(raw) {
-  if (!raw || typeof raw !== "object") {
-    return { errorStatus: 400, error: "Request body must be a JSON object." };
-  }
-  if (raw.gpu === true) {
-    return { errorStatus: 402, error: "GPU requires InstaBox Pro. Free Tier supports CPU rendering only." };
-  }
-
-  const html = typeof raw.html === "string" && raw.html.trim().length > 0
-    ? raw.html
-    : raw.visual?.scene
-      ? `<canvas id="rk-canvas"></canvas>`
-      : "";
-
-  if (!html) {
-    return { errorStatus: 400, error: 'Missing required field "html" (or visual.scene).' };
-  }
-
-  const aspect = raw.aspect || (raw.height > raw.width ? "9:16" : raw.width === raw.height ? "1:1" : "16:9");
-  const defaultDims = aspect === "9:16" ? { w: 720, h: 1280 } : aspect === "1:1" ? { w: 720, h: 720 } : { w: 1280, h: 720 };
-
-  const width = Number(raw.width) || defaultDims.w;
-  const height = Number(raw.height) || defaultDims.h;
-  const fps = Math.min(60, Math.max(1, Number(raw.fps) || 30));
-  const duration = Math.min(120, Math.max(0.5, Number(raw.duration) || 5));
-  const warnings = [];
-
-  if (fps > 30 && duration > 15) {
-    warnings.push("60 fps with duration > 15s may approach the 25-minute free-tier CPU render budget.");
-  }
-  if (width > 1920 || height > 1920) {
-    warnings.push("Resolutions above 1080p are slow on 4 vCPU without GPU; 720p/1080p recommended.");
-  }
-
-  // Expand accelerando & beatLock rhythm curve into cutTimes
-  const timeline = Array.isArray(raw.timeline) ? [...raw.timeline] : [];
-  const graph = Array.isArray(raw.audio?.graph) ? [...raw.audio.graph] : [];
-  const hasT0Transient =
-    timeline.some((e) => Number(e.time) <= 0.05) ||
-    graph.some((n) => Number(n.time ?? n.start ?? 99) <= 0.05);
-
-  if (!hasT0Transient) {
-    warnings.push("Viral Contract: No audio transient detected near t=0; injecting default t=0 impact transient.");
-    timeline.unshift({ time: 0, type: "impact", intensity: 1.0, synth: "rk_impact", freq: 58, dur: 0.45 });
-  }
-
-  const cutTimes = expandRhythm(raw.rhythm, timeline, duration);
-  if (duration <= 10 && cutTimes.length > 5) {
-    warnings.push(`Cognitive budget warning: ${cutTimes.length} cuts in ${duration}s exceeds recommended <= 5 cuts.`);
-  }
-
-  return {
-    warnings,
-    payload: {
-      ...raw,
-      title: raw.title || raw.concept || "Untitled RenderKit Scene",
-      concept: raw.concept || "Procedural audiovisual composition",
-      beats: Number(raw.beats) || Math.min(4, Math.max(1, cutTimes.length || 3)),
-      aspect,
-      html,
-      css: raw.css || "",
-      js: raw.js || "",
-      width,
-      height,
-      fps,
-      duration,
-      hook: raw.hook || { openLoop: "Procedural reveal", requireNonBlankFrame0: true },
-      rhythm: {
-        ...(raw.rhythm || {}),
-        cutTimes,
-        beatLock: raw.rhythm?.beatLock ?? true,
-      },
-      timeline,
-      audio: {
-        bpm: Number(raw.audio?.bpm) || 120,
-        scd: raw.audio?.scd || "",
-        graph,
-      },
-    },
-  };
-}
-
-function expandRhythm(rhythm, timeline, duration) {
-  let cuts = Array.isArray(rhythm?.cutTimes) ? [...rhythm.cutTimes] : [];
-  if (rhythm?.accelerando) {
-    const start = Number(rhythm.accelerando.start ?? 0.5);
-    const end = Math.min(duration, Number(rhythm.accelerando.end ?? duration));
-    const from = Math.max(0.1, Number(rhythm.accelerando.from ?? 0.8));
-    const to = Math.max(0.08, Number(rhythm.accelerando.to ?? 0.15));
-    let t = start;
-    while (t < end) {
-      cuts.push(Number(t.toFixed(3)));
-      const progress = Math.min(1, Math.max(0, (t - start) / Math.max(0.01, end - start)));
-      const step = from + (to - from) * progress;
-      t += step;
-    }
-  }
-  if (rhythm?.beatLock !== false && timeline.length > 0 && cuts.length > 0) {
-    const eventTimes = timeline.map((e) => Number(e.time)).filter((n) => !Number.isNaN(n));
-    cuts = cuts.map((c) => {
-      let best = c;
-      let bestDist = 0.18; // snap within 180ms window
-      for (const et of eventTimes) {
-        const dist = Math.abs(et - c);
-        if (dist < bestDist) {
-          bestDist = dist;
-          best = et;
-        }
-      }
-      return best;
-    });
-  }
-  return Array.from(new Set(cuts.filter((c) => c >= 0 && c <= duration))).sort((a, b) => a - b);
-}
-
-async function setJobState(env, jobId, patch) {
-  const existing = (await env.RENDERKIT_KV.get(`job:${jobId}`, "json")) || {};
-  const next = {
-    ...existing,
-    ...patch,
-    updatedAt: new Date().toISOString(),
-  };
-  await env.RENDERKIT_KV.put(`job:${jobId}`, JSON.stringify(next), { expirationTtl: 60 * 60 * 24 * 7 });
-  return next;
-}
-
-async function instaboxFetch(env, path, init = {}) {
-  const headers = new Headers(init.headers || {});
-  headers.set("X-API-Key", env.INSTABOX_API_KEY);
-  const res = await fetch(`${INSTABOX_API_BASE}${path}`, { ...init, headers });
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`InstaBox API ${init.method || "GET"} ${path} failed (${res.status}): ${text}`);
-  }
-  return res;
-}
-
-async function uploadFileToMachine(env, machineId, remotePath, content, mode = "0644") {
-  const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;
-  await instaboxFetch(
-    env,
-    `/machines/${machineId}/files?path=${encodeURIComponent(remotePath)}&parents=true&mode=${mode}`,
-    {
-      method: "PUT",
-      headers: { "Content-Type": "application/octet-stream" },
-      body: bytes,
-    }
-  );
-}
-
-async function execOnMachine(env, machineId, cmd, opts = {}) {
-  const res = await instaboxFetch(env, `/machines/${machineId}/exec`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cmd, ...opts }),
-  });
-  return res.json();
-}
-
-async function deleteMachine(env, machineId) {
-  if (!machineId) return;
-  for (let attemptIdx = 0; attemptIdx < 6; attemptIdx++) {
-    try {
-      const res = await fetch(`${INSTABOX_API_BASE}/machines/${machineId}`, {
-        method: "DELETE",
-        headers: {
-          "X-API-Key": env.INSTABOX_API_KEY,
-          "X-Confirm-Delete": machineId,
-          "Idempotency-Key": crypto.randomUUID(),
-        },
-      });
-      if (res.ok || res.status === 404) {
-        return;
-      }
-      const errText = await res.text();
-      if (res.status === 409 && attemptIdx < 5) {
-        await new Promise((r) => setTimeout(r, 3000));
-        continue;
-      }
-      throw new Error(`Delete failed (${res.status}): ${errText}`);
-    } catch (err) {
-      console.error(`Delete attempt ${attemptIdx + 1} for ${machineId} failed:`, err);
-      if (attemptIdx < 5) {
-        await new Promise((r) => setTimeout(r, 3000));
-      } else {
-        throw err;
-      }
-    }
-  }
-}
-
-async function ensureGitHubRelease(env, tagName) {
-  const repo = env.GITHUB_REPO;
-  const headers = {
-    Authorization: `Bearer ${env.GH_PAT}`,
-    Accept: "application/vnd.github+json",
-    "User-Agent": "RenderKit-v1-Worker",
-  };
-  const getRes = await fetch(`${GITHUB_API_BASE}/repos/${repo}/releases/tags/${tagName}`, { headers });
-  if (getRes.ok) {
-    return getRes.json();
-  }
-  const createRes = await fetch(`${GITHUB_API_BASE}/repos/${repo}/releases`, {
-    method: "POST",
-    headers: { ...headers, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      tag_name: tagName,
-      name: `RenderKit ${tagName}`,
-      body: "Automated RenderKit v1 video asset storage.",
-      draft: false,
-      prerelease: false,
-    }),
-  });
-  if (!createRes.ok) {
-    throw new Error(`Failed to create GitHub Release ${tagName}: ${await createRes.text()}`);
-  }
-  return createRes.json();
-}
-
-async function streamMp4ToGitHubRelease(env, machineId, jobId, release) {
-  // Stream directly from InstaBox /files/content endpoint into GitHub Releases without buffering in Worker memory
-  const headRes = await execOnMachine(env, machineId, "stat -c%s /data/job/out/out.mp4", { noHistory: true });
-  const totalBytes = Number(String(headRes.stdout || "").trim()) || 0;
-
-  const uploadBase = release.upload_url.replace(/\{.*$/, "");
-
-  if (totalBytes <= MAX_GITHUB_ASSET_BYTES || totalBytes === 0) {
-    const fileRes = await instaboxFetch(
-      env,
-      `/machines/${machineId}/files/content?path=${encodeURIComponent("/data/job/out/out.mp4")}`
-    );
-    const assetName = `${jobId}.mp4`;
-    const ghUpload = await fetch(`${uploadBase}?name=${encodeURIComponent(assetName)}`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${env.GH_PAT}`,
-        Accept: "application/vnd.github+json",
-        "Content-Type": "video/mp4",
-        ...(totalBytes > 0 ? { "Content-Length": String(totalBytes) } : {}),
-        "User-Agent": "RenderKit-v1-Worker",
-      },
-      body: fileRes.body, // Direct ReadableStream pass-through
-    });
-    if (!ghUpload.ok) {
-      throw new Error(`GitHub Release upload failed (${ghUpload.status}): ${await ghUpload.text()}`);
-    }
-    const uploaded = await ghUpload.json();
-    return {
-      videoUrl: uploaded.browser_download_url,
-      parts: [uploaded.browser_download_url],
-      bytes: totalBytes || uploaded.size || 0,
-    };
-  }
-
-  // > 2 GiB fallback: split on InstaBox disk into 1.9 GiB chunks and stream each part
-  await execOnMachine(
-    env,
-    machineId,
-    "split -b 1900M -d -a 3 /data/job/out/out.mp4 /data/job/out/part_"
-  );
-  const lsRes = await execOnMachine(env, machineId, "ls -1 /data/job/out/part_*");
-  const partPaths = String(lsRes.stdout || "")
-    .trim()
-    .split("\n")
-    .filter(Boolean);
-  const parts = [];
-
-  for (let i = 0; i < partPaths.length; i++) {
-    const partPath = partPaths[i];
-    const partStreamRes = await instaboxFetch(
-      env,
-      `/machines/${machineId}/files/content?path=${encodeURIComponent(partPath)}`
-    );
-    const assetName = `${jobId}.part${String(i).padStart(3, "0")}.mp4`;
-    const ghUpload = await fetch(`${uploadBase}?name=${encodeURIComponent(assetName)}`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${env.GH_PAT}`,
-        Accept: "application/vnd.github+json",
-        "Content-Type": "application/octet-stream",
-        "User-Agent": "RenderKit-v1-Worker",
-      },
-      body: partStreamRes.body,
-    });
-    if (!ghUpload.ok) {
-      throw new Error(`Chunk upload failed (${ghUpload.status}): ${await ghUpload.text()}`);
-    }
-    const uploaded = await ghUpload.json();
-    parts.push(uploaded.browser_download_url);
-  }
-
-  return { videoUrl: parts[0], parts, bytes: totalBytes };
-}
-
-async function appendVideoToManifest(env, entry) {
-  const repo = env.GITHUB_REPO;
-  const apiUrl = `${GITHUB_API_BASE}/repos/${repo}/contents/docs/videos.json`;
-  const headers = {
-    Authorization: `Bearer ${env.GH_PAT}`,
-    Accept: "application/vnd.github+json",
-    "User-Agent": "RenderKit-v1-Worker",
-  };
-
-  let existing = [];
-  let sha;
-  const getRes = await fetch(apiUrl, { headers });
-  if (getRes.ok) {
-    const fileData = await getRes.json();
-    sha = fileData.sha;
-    const decoded = atob(String(fileData.content || "").replace(/\n/g, ""));
-    existing = JSON.parse(decoded || "[]");
-  }
-
-  const next = [entry, ...existing];
-  const encoded = btoa(unescape(encodeURIComponent(JSON.stringify(next, null, 2) + "\n")));
-
-  const putRes = await fetch(apiUrl, {
-    method: "PUT",
-    headers: { ...headers, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      message: `feat(gallery): publish ${entry.id}`,
-      content: encoded,
-      ...(sha ? { sha } : {}),
-    }),
-  });
-  if (!putRes.ok) {
-    throw new Error(`Failed updating docs/videos.json: ${await putRes.text()}`);
-  }
-}
-
-async function resolveSnapshotId(env, nameOrId) {
-  if (!nameOrId || String(nameOrId).startsWith("sn_") || String(nameOrId).startsWith("im_")) {
-    return nameOrId;
-  }
-  const res = await instaboxFetch(env, "/snapshots");
-  const data = await res.json();
-  const match = (data.snapshots || []).find((s) => s.name === nameOrId && s.status === "ready");
-  if (!match) {
-    throw new Error(`Snapshot '${nameOrId}' not found or not ready on InstaBox.`);
-  }
-  return match.id;
-}
-
-function isTerminalState(state) {
-  return state === "done" || state === "failed" || state === "timeout";
-}
-
-function sanitizeJobForResponse(job) {
-  if (!job) return job;
-  const { payload: _drop, uploadResult: _up, createdAtMs: _c, lastKeepaliveMs: _k, ...pub } = job;
-  return pub;
-}
-
-async function advanceJob(env, jobId) {
-  const tickKey = `tick:${jobId}`;
-  const existingTick = await env.RENDERKIT_KV.get(tickKey, "json");
-  if (existingTick && existingTick.expiresAt > Date.now()) {
-    return env.RENDERKIT_KV.get(`job:${jobId}`, "json");
-  }
-
-  await env.RENDERKIT_KV.put(tickKey, JSON.stringify({ expiresAt: Date.now() + 25000 }), {
-    expirationTtl: 60,
-  });
-
-  let job = await env.RENDERKIT_KV.get(`job:${jobId}`, "json");
-  if (!job || isTerminalState(job.state)) {
-    await env.RENDERKIT_KV.delete(tickKey);
-    return job;
-  }
-
-  const startedAt = job.createdAtMs || Date.parse(job.createdAt) || Date.now();
-  let machineId = job.machineId || null;
-
+function originAllowed(request) {
+  const origin = request.headers.get("origin");
+  if (!origin) return true;
   try {
-    if (Date.now() - startedAt > HARD_TIMEOUT_MS) {
-      await deleteMachine(env, machineId);
-      await env.RENDERKIT_KV.delete("active_job");
-      await env.RENDERKIT_KV.delete(`job_payload:${jobId}`);
-      job = await setJobState(env, jobId, {
-        state: "timeout",
-        error: "Hard 25-minute render timeout exceeded.",
-      });
-      return job;
-    }
-
-    if (job.state === "queued") {
-      const snapshotId = await resolveSnapshotId(env, env.SNAPSHOT_ID || "renderkit-v1");
-      const createRes = await instaboxFetch(env, "/machines", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Idempotency-Key": jobId,
-        },
-        body: JSON.stringify({
-          snapshotId,
-          vcpus: 4,
-          memMiB: 8192,
-        }),
-      });
-      const machine = await createRes.json();
-      machineId = machine.machineId || machine.machine?.id || machine.id;
-      job = await setJobState(env, jobId, { state: "creating", machineId });
-    }
-
-    if (job.state === "creating") {
-      const res = await instaboxFetch(env, `/machines/${job.machineId}`);
-      const m = await res.json();
-      if (m.state === "failed" || m.state === "deleted") {
-        throw new Error(`InstaBox machine ${job.machineId} entered state ${m.state}`);
-      }
-      if (m.state === "running" && m.runtime?.ready !== false) {
-        job = await setJobState(env, jobId, { state: "uploading" });
-      } else {
-        return job;
-      }
-    }
-
-    if (job.state === "uploading") {
-      const payload = await env.RENDERKIT_KV.get(`job_payload:${jobId}`, "json");
-      if (!payload) {
-        throw new Error(`Missing job payload in KV for ${jobId}`);
-      }
-      await execOnMachine(env, job.machineId, "mkdir -p /data/job/out /data/job/frames");
-      await uploadFileToMachine(
-        env,
-        job.machineId,
-        "/data/job/payload.json",
-        JSON.stringify({ jobId, ...payload })
-      );
-      await execOnMachine(
-        env,
-        job.machineId,
-        "setsid bash -c 'bash /data/renderkit/worker/run.sh /data/job/payload.json > /data/job/run.log 2>&1' </dev/null >/dev/null 2>&1 &"
-      );
-      job = await setJobState(env, jobId, {
-        state: "rendering",
-        lastKeepaliveMs: Date.now(),
-      });
-      return job;
-    }
-
-    if (job.state === "rendering") {
-      const lastKeepalive = job.lastKeepaliveMs || startedAt;
-      if (Date.now() - lastKeepalive >= KEEPALIVE_INTERVAL_MS) {
-        await execOnMachine(env, job.machineId, "true", { noHistory: true });
-        job = await setJobState(env, jobId, { lastKeepaliveMs: Date.now() });
-      }
-
-      const check = await execOnMachine(
-        env,
-        job.machineId,
-        "if [ -f /data/job/exit ]; then cat /data/job/exit; else echo RUNNING; fi",
-        { noHistory: true }
-      );
-      const out = String(check.stdout || "").trim();
-      if (out === "RUNNING" || out === "") {
-        return job;
-      }
-      const exitCode = Number(out);
-      if (exitCode !== 0) {
-        const logRes = await execOnMachine(env, job.machineId, "tail -n 60 /data/job/run.log || true", {
-          noHistory: true,
-        });
-        throw new Error(`Render worker exited with code ${exitCode}: ${logRes.stdout || ""}`);
-      }
-      job = await setJobState(env, jobId, { state: "uploading_to_github" });
-    }
-
-    if (job.state === "uploading_to_github") {
-      const release = await ensureGitHubRelease(env, "videos-v1");
-      const uploadResult = await streamMp4ToGitHubRelease(env, job.machineId, jobId, release);
-
-      const monthKey = `egress:${new Date().toISOString().slice(0, 7)}`;
-      const prevEgress = Number(await env.RENDERKIT_KV.get(monthKey)) || 0;
-      const nextEgress = prevEgress + uploadResult.bytes;
-      await env.RENDERKIT_KV.put(monthKey, String(nextEgress), { expirationTtl: 60 * 60 * 24 * 35 });
-
-      const warnings = [...(job.warnings || [])];
-      if (nextEgress > EGRESS_WARN_BYTES) {
-        warnings.push(`Monthly egress estimate ${(nextEgress / 1024 ** 3).toFixed(2)} GiB exceeds 50 GiB threshold.`);
-      }
-
-      job = await setJobState(env, jobId, {
-        state: "updating_gallery",
-        uploadResult,
-        releaseUrl: release.html_url,
-        egressBytes: uploadResult.bytes,
-        warnings,
-      });
-    }
-
-    if (job.state === "updating_gallery") {
-      const meta = job.meta || {};
-      const uploadResult = job.uploadResult;
-      const manifestEntry = {
-        id: jobId,
-        title: meta.title || "Untitled RenderKit Scene",
-        concept: meta.concept || "Procedural audiovisual composition",
-        aspect: meta.aspect || "16:9",
-        width: meta.width || 1280,
-        height: meta.height || 720,
-        duration: meta.duration || 5,
-        videoUrl: uploadResult.videoUrl,
-        ...(uploadResult.parts && uploadResult.parts.length > 1 ? { parts: uploadResult.parts } : {}),
-        createdAt: new Date().toISOString(),
-      };
-      await appendVideoToManifest(env, manifestEntry);
-      job = await setJobState(env, jobId, { state: "cleanup" });
-    }
-
-    if (job.state === "cleanup") {
-      await deleteMachine(env, job.machineId);
-      await env.RENDERKIT_KV.delete("active_job");
-      await env.RENDERKIT_KV.delete(`job_payload:${jobId}`);
-
-      const repoParts = (env.GITHUB_REPO || "owner/repo").split("/");
-      const galleryUrl = env.GALLERY_BASE_URL || `https://${repoParts[0]}.github.io/${repoParts[1]}/`;
-      job = await setJobState(env, jobId, {
-        state: "done",
-        videoUrl: job.uploadResult?.videoUrl,
-        releaseUrl: job.releaseUrl,
-        galleryUrl,
-      });
-    }
-
-    return job;
-  } catch (err) {
-    console.error(`Job ${jobId} failed:`, err);
-    try {
-      await deleteMachine(env, machineId);
-    } catch (cleanupErr) {
-      console.error(`Cleanup error for machine ${machineId}:`, cleanupErr);
-    }
-    await env.RENDERKIT_KV.delete("active_job");
-    await env.RENDERKIT_KV.delete(`job_payload:${jobId}`);
-    job = await setJobState(env, jobId, {
-      state: "failed",
-      error: err instanceof Error ? err.message : String(err),
-    });
-    return job;
-  } finally {
-    await env.RENDERKIT_KV.delete(tickKey);
+    const o = new URL(origin);
+    const host = request.headers.get("host") || new URL(request.url).host;
+    if (o.host === host) return true;
+    return ORIGIN_ALLOW.some((d) => o.hostname === d || o.hostname.endsWith("." + d));
+  } catch {
+    return false;
   }
 }
 
-async function handleRenderSubmission(rawPayload, env, ctx, origin) {
-  const activeJob = await env.RENDERKIT_KV.get("active_job");
-  if (activeJob) {
-    return {
-      status: 429,
-      body: { error: "free tier: one job at a time", activeJob },
-    };
+function queueStub(env) {
+  return env.RENDERKIT_QUEUE.getByName("main");
+}
+
+async function rpc(env, op, args = {}) {
+  const res = await queueStub(env).fetch(new Request("https://renderkit.local/rpc", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ op, args }) }));
+  let body;
+  try {
+    body = await res.json();
+  } catch {
+    throw new ApiError(502, "queue_unreachable", "Queue did not return JSON.");
+  }
+  if (!body.ok) {
+    const e = body.error || {};
+    const err = new ApiError(e.status || 500, e.code || "queue_error", e.message || "Queue error.", e);
+    throw err;
+  }
+  return body.data;
+}
+
+async function metaInfo(env) {
+  if (cache.meta && Date.now() - cache.at < 15000) return cache.meta;
+  try {
+    const m = await rpc(env, "meta");
+    cache.meta = m;
+    cache.at = Date.now();
+    return m;
+  } catch {
+    return cache.meta || { throughput: { samples: 0, k: 2.7e-5 }, snapshotName: env.SNAPSHOT_ID || "renderkit-v1", daily: { minutes: 0, max: limits(env).dailyMachineMinutes }, active: null, queued: 0 };
+  }
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
+
+async function waitJob(env, ctx, id, seconds) {
+  const deadline = Date.now() + Math.min(55, Math.max(0, seconds)) * 1000;
+  let job = (await rpc(env, "status", { id })).job;
+  while (job && !TERMINAL.has(job.state) && Date.now() < deadline) {
+    ctx.waitUntil(rpc(env, "pump").catch(() => null));
+    await sleep(Math.min(2500, deadline - Date.now()));
+    job = (await rpc(env, "status", { id })).job;
+  }
+  return job;
+}
+
+function liveInfo(env, origin) {
+  const gh = env.GITHUB_REPO || "fafa433224/renderkit";
+  const [owner, name] = gh.split("/");
+  return {
+    studioUrl: origin + "/",
+    galleryUrl: env.GALLERY_BASE_URL || `https://${owner}.github.io/${name}/`,
+    repoUrl: `https://github.com/${gh}`,
+    repo: gh,
+  };
+}
+
+async function capabilities(env, origin) {
+  const L = limits(env);
+  const m = await metaInfo(env);
+  const info = m.runtimeInfo || null;
+  return {
+    version: VERSION,
+    liveUrl: origin,
+    mcpUrl: `${origin}/mcp`,
+    limits: { maxClipSeconds: L.maxClipSeconds, maxFilmSeconds: L.maxFilmSeconds, maxJobMinutes: L.maxJobMinutes, maxSegments: L.maxSegments, maxBodyBytes: L.maxBodyBytes, dailyMachineMinutes: L.dailyMachineMinutes, jobsPerHourPerIp: L.jobsPerHourPerIp, jobsPerDayPerIp: L.jobsPerDayPerIp },
+    queue: { active: m.active, queued: m.queued, dailyMachineMinutesUsed: m.daily?.minutes ?? 0, dailyMachineMinutesMax: m.daily?.max ?? L.dailyMachineMinutes, jobsToday: m.daily?.jobs ?? 0 },
+    scenes: Object.fromEntries(SCENE_IDS.map((id) => [id, { desc: SCENES[id].desc, cost: SCENES[id].cost, webgl: !!SCENES[id].webgl, text: SCENES[id].text || false, params: SCENES[id].params }])),
+    commonSceneParams: COMMON_SCENE_PARAMS,
+    sfx: Object.fromEntries(Object.entries(SFX_CATALOG).map(([k, c]) => [k, { synth: c.synth, group: c.group, desc: c.desc, dur: c.dur, freq: c.freq, amp: c.amp, params: c.params, requires: c.requires }])),
+    sfxGroups: SFX_GROUPS,
+    musicStyles: Object.fromEntries(MUSIC_STYLE_IDS.map((id) => [id, { desc: MUSIC_STYLES[id].desc, bpm: MUSIC_STYLES[id].bpm, mode: MUSIC_STYLES[id].mode, progression: MUSIC_STYLES[id].progression, intensity: MUSIC_STYLES[id].intensity }])),
+    drumPatterns: DRUM_PATTERNS,
+    modes: Object.keys(MODES),
+    instruments: { bass: BASS_INSTRUMENTS, pad: PAD_INSTRUMENTS, lead: LEAD_INSTRUMENTS },
+    voices: KOKORO_VOICES,
+    fonts: ["Bricolage Grotesque", "Plus Jakarta Sans", "JetBrains Mono"],
+    palettes: PALETTE_IDS,
+    quality: Object.fromEntries(Object.values(QUALITY_PRESETS).map((q) => [q.id, { desc: q.desc, crf: q.crf, capture: q.capture, supersample: q.supersample }])),
+    captionStyles: CAPTION_STYLES,
+    captionPositions: CAPTION_POSITIONS,
+    aspects: Object.keys(ASPECTS),
+    outputs: OUTPUTS,
+    tools: TOOLS.map((t) => t.name),
+    runtime: { version: VERSION, runtimeVersion: RUNTIME_VERSION, bundleHash: RUNTIME_HASH, snapshot: m.snapshotName || null, toolchain: info, throughput: m.throughput },
+    estimates: { note: "estimate_render uses measured throughput when available", msPerPx: m.throughput?.k ?? 2.7e-5 },
+  };
+}
+
+async function handle(request, env, ctx) {
+  const url = new URL(request.url);
+  const origin = url.origin;
+  const path = url.pathname.replace(/\/+$/, "") || "/";
+  const live = liveInfo(env, origin);
+
+  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors() });
+  if (!["GET", "HEAD", "POST", "DELETE", "PUT"].includes(request.method)) return jsonResponse(errorBody("method_not_allowed", "Unsupported method."), 405, cors());
+
+  // ---- health & docs
+  if (path === "/health" || path === "/healthz" || path === "/api/health") {
+    const L = limits(env);
+    let m = null;
+    try {
+      m = await rpc(env, "meta");
+      cache.meta = m;
+      cache.at = Date.now();
+    } catch (e) {
+      return jsonResponse({ ok: false, product: PRODUCT, version: VERSION, error: e.message, queue: { reachable: false } }, 503, cors());
+    }
+    return jsonResponse(
+      {
+        ok: true, product: PRODUCT, version: VERSION, runtimeVersion: RUNTIME_VERSION, runtimeHash: RUNTIME_HASH,
+        instaboxConfigured: !!env.INSTABOX_API_KEY, githubConfigured: !!(env.GH_PAT && env.GITHUB_REPO), snapshot: m.snapshotName || env.SNAPSHOT_ID || L.snapshotFallback,
+        queue: { active: m.active, queued: m.queued, busy: !!(m.active || m.queued) },
+        budget: { dailyMachineMinutesUsed: m.daily?.minutes ?? 0, dailyMachineMinutesMax: m.daily?.max ?? L.dailyMachineMinutes, jobsToday: m.daily?.jobs ?? 0, maxJobMinutes: L.maxJobMinutes, maxClipSeconds: L.maxClipSeconds, maxFilmSeconds: L.maxFilmSeconds },
+        runtime: m.runtimeInfo ? { checkedAt: new Date(m.runtimeInfo.at || Date.now()).toISOString(), ...(m.runtimeInfo.error ? { error: m.runtimeInfo.error } : {}) } : null,
+        throughput: m.throughput || null,
+        uptimeHint: "jobs are driven by Durable Object alarms; they progress without polling",
+        links: { mcp: `${origin}/mcp`, manual: `${origin}/llms.txt`, fullManual: `${origin}/llms-full.txt`, openapi: `${origin}/openapi.json`, capabilities: `${origin}/api/capabilities`, gallery: `${origin}/api/gallery`, studio: live.studioUrl, publicGallery: live.galleryUrl, repo: live.repoUrl, tooling: { chrome: m.runtimeInfo?.chrome?.version ?? null, supercollider: m.runtimeInfo?.sc?.version ?? null, ffmpeg: m.runtimeInfo?.ffmpeg ?? null } },
+      },
+      200,
+      cors()
+    );
+  }
+  if (path === "/api/capabilities") return jsonResponse(await capabilities(env, origin), 200, cors({ "Cache-Control": "no-store" }));
+  if (path === "/llms.txt") return textResponse(buildManual(origin, live), 200, "text/plain; charset=utf-8", cors({ "Cache-Control": "public, max-age=300" }));
+  if (path === "/llms-full.txt") return textResponse(buildFullManual(origin, live), 200, "text/plain; charset=utf-8", cors({ "Cache-Control": "public, max-age=300" }));
+  if (path === "/openapi.json") return jsonResponse(buildOpenApi(origin), 200, cors({ "Cache-Control": "public, max-age=300" }));
+  if (path === "/mcp.json") return jsonResponse({ name: "renderkit", title: PRODUCT, description: "Code to video: scenes, music, SFX, voiceover, captions, films.", type: "http", url: `${origin}/mcp`, auth: "none", docs: `${origin}/llms.txt`, openapi: `${origin}/openapi.json` }, 200, cors());
+  if (path === "/.well-known/oauth-protected-resource") return jsonResponse({ resource: origin, authorization_servers: [], bearer_methods_supported: ["header"], scopes_supported: [] }, 200, cors());
+  if (path === "/api/openapi.json") return jsonResponse(buildOpenApi(origin), 200, cors());
+
+  // ---- MCP (JSON-RPC over POST; SSE over GET; DELETE ends a session)
+  if (path === "/mcp" || path === "/api/mcp") {
+    if (!originAllowed(request) && request.method !== "GET") return jsonResponse(errorBody("origin_not_allowed", "This Origin is not permitted to call RenderKit."), 403, cors());
+    if (request.method === "POST") {
+      const digest = await userDigest(request);
+      const client = { agent: agentName(request), digest };
+      const L = limits(env);
+      const m = await metaInfo(env);
+      const idem = request.headers.get("idempotency-key") || null;
+      const call = (op, args) => rpc(env, op, args);
+      const runner = createMcp({
+        env, live, call, sessions,
+        ctxBase: {
+          version: VERSION, origin, live, env, call, client, limitsObj: L, throughputK: m.throughput?.k, idempotencyKey: idem, digest,
+          waitJob: (id, s) => waitJob(env, ctx, id, s),
+        },
+        callTool: (name, args, c) => callTool(name, args, { ...c, limitsObj: L, throughputK: m.throughput?.k, waitJob: (id, s) => waitJob(env, ctx, id, s) }),
+      });
+      let text;
+      try {
+        text = await request.text();
+        if (text.length > 2 * 1024 * 1024) throw new Error("too large");
+      } catch {
+        return jsonResponse({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Body too large or unreadable." } }, 413, cors());
+      }
+      return runner.handlePost(request, text);
+    }
+    if (request.method === "GET") {
+      const sid = request.headers.get("mcp-session-id") || "";
+      if (!sessions.valid(sid) || !/text\/event-stream/.test(request.headers.get("accept") || "")) {
+        return new Response(null, { status: 405, headers: cors({ Allow: "POST, GET, DELETE, OPTIONS" }) });
+      }
+      return progressStream(env, sid, request.signal);
+    }
+    if (request.method === "DELETE") return new Response(null, { status: 200, headers: cors() });
   }
 
-  const validated = validateAndNormalizePayload(rawPayload);
-  if (validated.error) {
-    return { status: validated.errorStatus, body: { error: validated.error } };
+  // ---- REST
+  const L = limits(env);
+  if (path === "/estimate" && request.method === "POST") {
+    const raw = await readJsonBody(request, L.maxBodyBytes);
+    const m = await metaInfo(env);
+    try {
+      const v = validateSpec(raw, { limits: L });
+      const est = m.throughput?.k ? estimateRender(v.spec, L, m.throughput.k) : v.estimate;
+      return jsonResponse({ valid: true, warnings: v.warnings, estimate: est, normalizedSpec: v.spec }, 200, cors());
+    } catch (err) {
+      if (err instanceof ApiError) return jsonResponse({ ...err.toBody(), valid: false, ...(err.extra?.estimate ? { estimate: err.extra.estimate, maxDurationSeconds: err.extra.maxDurationSeconds } : {}) }, err.status, cors());
+      throw err;
+    }
   }
+  if (path === "/api/estimate" && request.method === "POST") {
+    const raw = await readJsonBody(request, L.maxBodyBytes);
+    const m = await metaInfo(env);
+    try {
+      const v = validateSpec(raw, { limits: L });
+      const est = m.throughput?.k ? estimateRender(v.spec, L, m.throughput.k) : v.estimate;
+      return jsonResponse({ valid: true, warnings: v.warnings, estimate: est, normalizedSpec: v.spec }, 200, cors());
+    } catch (err) {
+      if (err instanceof ApiError) return jsonResponse({ ...err.toBody(), valid: false }, err.status, cors());
+      throw err;
+    }
+  }
+  if ((path === "/render" || path === "/api/render") && request.method === "POST") {
+    if (!originAllowed(request)) return jsonResponse(errorBody("origin_not_allowed", "This Origin is not permitted."), 403, cors());
+    const wait = Math.min(55, Math.max(0, Number(url.searchParams.get("wait")) || 0));
+    const raw = await readJsonBody(request, L.maxBodyBytes);
+    const m = await metaInfo(env);
+    const digest = await userDigest(request);
+    const client = { agent: agentName(request), digest };
+    const idem = request.headers.get("idempotency-key") || null;
+    let v;
+    try {
+      v = validateSpec(raw, { limits: L });
+      if (m.throughput?.k) v.estimate = estimateRender(v.spec, L, m.throughput.k);
+    } catch (err) {
+      if (err instanceof ApiError) return jsonResponse({ ...err.toBody(), valid: false, ...(err.extra?.maxDurationSeconds ? { maxDurationSeconds: err.extra.maxDurationSeconds } : {}) }, err.status, cors({ ...(err.code === "rate_limited" || err.code === "daily_budget_reached" ? { "Retry-After": "600" } : {}) }));
+      throw err;
+    }
+    let res;
+    try {
+      res = await rpc(env, "submit", { spec: v.spec, warnings: v.warnings, estimate: v.estimate, client, idempotencyKey: idem, digest });
+    } catch (err) {
+      if (err instanceof ApiError) return jsonResponse(err.toBody(), err.status, cors({ "Retry-After": err.code === "rate_limited" || err.code === "daily_budget_reached" ? "600" : "30" }));
+      throw err;
+    }
+    cache.at = 0;
+    ctx.waitUntil(rpc(env, "pump").catch(() => null));
+    const job = wait > 0 && res.job && !TERMINAL.has(res.job.state) ? await waitJob(env, ctx, res.job.id, wait) : res.job;
+    return jsonResponse({ ...job, replay: res.replay, warnings: res.warnings || job.warnings, statusUrl: `${origin}/status/${job.id}`, estimate: v.estimate }, res.replay ? 200 : 202, cors({ Location: `${origin}/status/${job.id}` }));
+  }
+  if ((path === "/api/films" || path === "/films") && request.method === "POST") {
+    if (!originAllowed(request)) return jsonResponse(errorBody("origin_not_allowed", "This Origin is not permitted."), 403, cors());
+    const wait = Math.min(55, Math.max(0, Number(url.searchParams.get("wait")) || 0));
+    const raw = await readJsonBody(request, L.maxBodyBytes);
+    const client = { agent: agentName(request), digest: await userDigest(request) };
+    let v;
+    try {
+      v = validateFilm(raw, { limits: L });
+    } catch (err) {
+      if (err instanceof ApiError) return jsonResponse(err.toBody(), err.status, cors());
+      throw err;
+    }
+    const res = await rpc(env, "submitFilm", { film: v.film, warnings: v.warnings, estimate: v.estimate, client });
+    cache.at = 0;
+    ctx.waitUntil(rpc(env, "pump").catch(() => null));
+    let film = res.film;
+    if (wait > 0 && film && !["done", "failed"].includes(film.state)) {
+      const deadline = Date.now() + wait * 1000;
+      while (Date.now() < deadline) {
+        ctx.waitUntil(rpc(env, "pump").catch(() => null));
+        await sleep(Math.min(4000, deadline - Date.now()));
+        film = await rpc(env, "getFilm", { id: film.id });
+        if (["done", "failed"].includes(film?.state)) break;
+      }
+    }
+    return jsonResponse({ ...film, warnings: res.warnings, estimate: v.estimate, statusUrl: `${origin}/films/${film.id}` }, 202, cors({ Location: `${origin}/films/${film.id}` }));
+  }
+  const filmMatch = /^\/(?:api\/)?films\/([\w-]+)$/.exec(path);
+  if (filmMatch && request.method === "GET") {
+    const film = await rpc(env, "getFilm", { id: filmMatch[1] });
+    if (!film) return jsonResponse(errorBody("not_found", "Film not found."), 404, cors());
+    return jsonResponse(film, 200, cors());
+  }
+  const jobMatch = /^\/(?:status|api\/status|jobs)\/([\w-]+)$/.exec(path);
+  if (jobMatch && request.method === "GET") {
+    const wait = Math.min(55, Math.max(0, Number(url.searchParams.get("wait")) || 0));
+    const id = jobMatch[1];
+    let job = await waitJob(env, ctx, id, wait);
+    if (!job) return jsonResponse(errorBody("not_found", "Job not found."), 404, cors());
+    if (job.state !== "done" && !TERMINAL.has(job.state)) ctx.waitUntil(rpc(env, "pump").catch(() => null));
+    return jsonResponse(job, 200, cors({ ...(job.state === "queued" ? { "Retry-After": "3" } : {}) }));
+  }
+  if (jobMatch && request.method === "DELETE") {
+    const out = await rpc(env, "cancel", { id: jobMatch[1] });
+    if (!out.job) return jsonResponse(errorBody("not_found", "Job not found."), 404, cors());
+    return jsonResponse(out.job, 200, cors());
+  }
+  const retryMatch = /^\/jobs\/([\w-]+)\/retry$/.exec(path);
+  if (retryMatch && request.method === "POST") {
+    if (!originAllowed(request)) return jsonResponse(errorBody("origin_not_allowed", "This Origin is not permitted."), 403, cors());
+    const out = await rpc(env, "retry", { id: retryMatch[1] });
+    if (out.error) return jsonResponse(errorBody(out.error.code, out.error.message), out.error.code === "not_retryable" ? 409 : out.error.code === "not_found" ? 404 : 400, cors());
+    cache.at = 0;
+    ctx.waitUntil(rpc(env, "pump").catch(() => null));
+    return jsonResponse(out.job, 202, cors());
+  }
+  if ((path === "/api/jobs" || path === "/jobs") && request.method === "GET") {
+    const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit")) || 20));
+    const state = url.searchParams.get("state") || undefined;
+    const out = await rpc(env, "list", { limit, state });
+    return jsonResponse({ jobs: out.jobs }, 200, cors());
+  }
+  if ((path === "/api/films" || path === "/films") && request.method === "GET") {
+    const out = await rpc(env, "listFilms", { limit: 50 });
+    return jsonResponse({ films: out.films }, 200, cors());
+  }
+  if (path === "/api/gallery" || path === "/api/gallery/videos") {
+    const data = await rpc(env, "gallery", {});
+    return jsonResponse(data, 200, cors({ "Cache-Control": "public, max-age=60" }));
+  }
+  return jsonResponse(errorBody("not_found", `No route for ${request.method} ${path}. See ${origin}/llms.txt and ${origin}/openapi.json.`), 404, cors());
+}
 
-  const jobId = `job_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
-  const p = validated.payload;
-  const nowMs = Date.now();
-
-  await env.RENDERKIT_KV.put("active_job", jobId, { expirationTtl: 60 * 30 });
-  await env.RENDERKIT_KV.put(`job_payload:${jobId}`, JSON.stringify(p), { expirationTtl: 60 * 60 * 24 });
-  await setJobState(env, jobId, {
-    jobId,
-    state: "queued",
-    createdAt: new Date(nowMs).toISOString(),
-    createdAtMs: nowMs,
-    warnings: validated.warnings,
-    meta: {
-      title: p.title,
-      concept: p.concept,
-      aspect: p.aspect,
-      width: p.width,
-      height: p.height,
-      duration: p.duration,
+/** SSE: job progress notifications for a session (jobs submitted with this Mcp-Session-Id). */
+function progressStream(env, sid, signal) {
+  const enc = new TextEncoder();
+  const seen = new Map();
+  let timer = null;
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(enc.encode(`: connected\n\n`));
+      let lastPing = Date.now();
+      const tick = async () => {
+        try {
+          const ids = await rpc(env, "sessionGet", { sid });
+          for (const id of ids) {
+            const job = (await rpc(env, "status", { id })).job;
+            if (!job || TERMINAL.has(job.state)) continue;
+            const key = `${job.state}:${job.stage}:${Math.round(job.progress / 2)}:${job.worker?.msg || ""}`;
+            if (seen.get(id) === key) continue;
+            seen.set(id, key);
+            controller.enqueue(enc.encode(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/message", params: { level: "info", logger: "renderkit", data: { jobId: id, state: job.state, stage: job.stage, progress: job.progress, msg: job.worker?.msg || null } } })}\n\n`));
+          }
+          if (Date.now() - lastPing > 15000) {
+            lastPing = Date.now();
+            controller.enqueue(enc.encode(`: ping\n\n`));
+          }
+        } catch {
+          /* transient */
+        }
+      };
+      timer = setInterval(tick, 2500);
+      tick();
+      signal?.addEventListener("abort", () => {
+        clearInterval(timer);
+        try {
+          controller.close();
+        } catch { /* closed */ }
+      });
+      setTimeout(() => {
+        clearInterval(timer);
+        try {
+          controller.close();
+        } catch { /* closed */ }
+      }, 10 * 60 * 1000);
+    },
+    cancel() {
+      clearInterval(timer);
     },
   });
-
-  // Kick off machine provisioning immediately in the background
-  ctx.waitUntil(advanceJob(env, jobId));
-
-  return {
-    status: 202,
-    body: {
-      jobId,
-      state: "queued",
-      statusUrl: `${origin}/status/${jobId}`,
-      warnings: validated.warnings,
-    },
-  };
+  return new Response(stream, { headers: cors({ "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive", "X-Accel-Buffering": "no" }) });
 }
 
 export default {
   async scheduled(event, env, ctx) {
-    const activeJobId = await env.RENDERKIT_KV.get("active_job");
-    if (activeJobId) {
-      ctx.waitUntil(advanceJob(env, activeJobId));
-    }
+    ctx.waitUntil(rpc(env, "pump").catch((e) => console.error("cron pump failed", e?.message || e)));
   },
-
   async fetch(request, env, ctx) {
-    if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: corsHeaders() });
+    try {
+      return await handle(request, env, ctx);
+    } catch (err) {
+      const e = err instanceof Error ? err : new Error(String(err));
+      if (e instanceof ApiError) return jsonResponse(e.toBody(), e.status, cors());
+      console.error("unhandled", e?.stack || e);
+      return jsonResponse(errorBody("internal_error", "Unexpected server error."), 500, cors());
     }
-
-    const url = new URL(request.url);
-    const origin = url.origin;
-
-    if (request.method === "GET" && url.pathname === "/health") {
-      return jsonResponse({ ok: true, tier: "instabox-free", version: "1.0.0" });
-    }
-
-    if (request.method === "GET" && url.pathname === "/llms.txt") {
-      return new Response(buildLlmsTxt(origin, env), {
-        status: 200,
-        headers: corsHeaders({ "Content-Type": "text/plain; charset=utf-8" }),
-      });
-    }
-
-    if (request.method === "GET" && url.pathname.startsWith("/status/")) {
-      const jobId = url.pathname.slice("/status/".length).trim();
-      if (!jobId) return jsonResponse({ error: "Missing jobId" }, 400);
-      let state = await env.RENDERKIT_KV.get(`job:${jobId}`, "json");
-      if (!state) return jsonResponse({ error: "Job not found" }, 404);
-      if (!isTerminalState(state.state)) {
-        state = await advanceJob(env, jobId);
-      }
-      return jsonResponse(sanitizeJobForResponse(state));
-    }
-
-    if (request.method === "POST" && url.pathname === "/render") {
-      let body;
-      try {
-        body = await request.json();
-      } catch {
-        return jsonResponse({ error: "Invalid JSON body" }, 400);
-      }
-      const result = await handleRenderSubmission(body, env, ctx, origin);
-      return jsonResponse(result.body, result.status);
-    }
-
-    if (request.method === "POST" && url.pathname === "/mcp") {
-      let rpc;
-      try {
-        rpc = await request.json();
-      } catch {
-        return jsonResponse({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);
-      }
-
-      const { id = null, method, params = {} } = rpc;
-
-      if (method === "initialize") {
-        return jsonResponse({
-          jsonrpc: "2.0",
-          id,
-          result: {
-            protocolVersion: "2025-03-26",
-            capabilities: { tools: {} },
-            serverInfo: { name: "renderkit-v1", version: "1.0.0" },
-          },
-        });
-      }
-
-      if (method === "notifications/initialized") {
-        return new Response(null, { status: 202, headers: corsHeaders() });
-      }
-
-      if (method === "tools/list") {
-        return jsonResponse({
-          jsonrpc: "2.0",
-          id,
-          result: { tools: [RENDER_VIDEO_TOOL] },
-        });
-      }
-
-      if (method === "tools/call") {
-        if (params.name !== "render_video") {
-          return jsonResponse({
-            jsonrpc: "2.0",
-            id,
-            error: { code: -32601, message: `Unknown tool: ${params.name}` },
-          }, 404);
-        }
-        const submission = await handleRenderSubmission(params.arguments || {}, env, ctx, origin);
-        return jsonResponse({
-          jsonrpc: "2.0",
-          id,
-          result: {
-            isError: submission.status >= 400,
-            content: [{ type: "text", text: JSON.stringify(submission.body) }],
-          },
-        }, submission.status >= 400 ? submission.status : 200);
-      }
-
-      return jsonResponse({
-        jsonrpc: "2.0",
-        id,
-        error: { code: -32601, message: `Method not found: ${method}` },
-      }, 404);
-    }
-
-    return jsonResponse({ error: "Not found" }, 404);
   },
 };

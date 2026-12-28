@@ -134,7 +134,7 @@ export const LEGACY_TIMELINE_MAP = {
   impact: "impact", kick: "kick", snare: "snare", hat: "hat", whoosh: "whoosh", riser: "riser",
   ui_blip: "ui_blip", glitch: "glitch", sub_bass: "bass_note", reese: "reese", piano: "piano",
   string_pluck: "pluck", fm_bell: "bell", pad: "pad", granular: "shimmer", elements: "gong",
-  spectral_pad: "shimmer", pad: "pad",
+  spectral_pad: "shimmer",
 };
 
 export function describeSfx() {

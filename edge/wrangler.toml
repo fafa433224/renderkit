@@ -8,7 +8,7 @@ compatibility_date = "2026-12-01"
 # API/MCP routes run the Worker first; everything else is served from the
 # built Studio SPA (dist/), falling back to index.html for client routes.
 [assets]
-directory = "./dist"
+directory = "../dist"
 run_worker_first = [
   "/api/*",
   "/render",
