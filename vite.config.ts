@@ -45,6 +45,25 @@ export default defineConfig(() => {
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      port: 5173,
+      strictPort: true,
+      // Local dev: API/MCP calls go to the zero-dependency mock (scripts/studio-mock-api.mjs).
+      // In production the Worker serves the SPA and the API on the same origin, so the
+      // fetch paths in src/lib/api.ts stay relative.
+      proxy: {
+        '/api': 'http://127.0.0.1:8799',
+        '/health': 'http://127.0.0.1:8799',
+        '/estimate': 'http://127.0.0.1:8799',
+        '/render': 'http://127.0.0.1:8799',
+        '/status': 'http://127.0.0.1:8799',
+        '/jobs': 'http://127.0.0.1:8799',
+        '/films': 'http://127.0.0.1:8799',
+        '/mcp': 'http://127.0.0.1:8799',
+        '/samples': 'http://127.0.0.1:8799',
+        '/openapi.json': 'http://127.0.0.1:8799',
+        '/llms.txt': 'http://127.0.0.1:8799',
+        '/llms-full.txt': 'http://127.0.0.1:8799',
+      },
     },
   };
 });

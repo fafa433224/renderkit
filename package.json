@@ -12,6 +12,7 @@
     "build:runtime": "node scripts/build_runtime.js",
     "deploy": "npm run build && npm run build:runtime && wrangler deploy",
     "lint": "tsc --noEmit",
+    "dev:studio": "node scripts/studio-mock-api.mjs & vite",
     "test": "node scripts/build_runtime.js --check && node --test test/unit/",
     "test:e2e": "node --test test/e2e/",
     "check": "npm run lint && npm test",
