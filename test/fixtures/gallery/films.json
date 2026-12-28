@@ -1,0 +1,338 @@
+[
+  {
+    "id": "film_7a3c9e1d5b02",
+    "state": "done",
+    "title": "RenderKit Showreel 001",
+    "concept": "Six chapters stitched into one 40-second reel: type, liquid, orbitals, fractal and gradient scenes on a shared timeline.",
+    "aspect": "16:9",
+    "duration": 40,
+    "transition": {
+      "type": "fade",
+      "duration": 0.4
+    },
+    "chapters": [
+      {
+        "title": "Cold open",
+        "jobId": "job_4b1d0a9e2c7f",
+        "videoUrl": "./_fixtures/media/land-01.mp4",
+        "posterUrl": "./_fixtures/posters/land-01.jpg",
+        "start": 0,
+        "end": 10,
+        "duration": 10,
+        "scene": "kinetic-type"
+      },
+      {
+        "title": "Liquid drift",
+        "jobId": "job_e5a0c3d8f142",
+        "videoUrl": "./_fixtures/media/land-02.mp4",
+        "posterUrl": "./_fixtures/posters/land-02.jpg",
+        "start": 10,
+        "end": 16,
+        "duration": 6,
+        "scene": "liquid-blobs"
+      },
+      {
+        "title": "Orbitals",
+        "jobId": "job_c0d8e6b4a271",
+        "videoUrl": "./_fixtures/media/land-03.mp4",
+        "posterUrl": "./_fixtures/posters/land-03.jpg",
+        "start": 16,
+        "end": 22,
+        "duration": 6,
+        "scene": "orbitals"
+      },
+      {
+        "title": "Fractal pull-back",
+        "jobId": null,
+        "videoUrl": "./_fixtures/media/land-06.mp4",
+        "posterUrl": "./_fixtures/posters/land-06.jpg",
+        "start": 22,
+        "end": 28,
+        "duration": 6,
+        "scene": "glsl"
+      },
+      {
+        "title": "Radial tunnel",
+        "jobId": "job_2e9c6d1a8b07",
+        "videoUrl": "./_fixtures/media/land-05.mp4",
+        "posterUrl": "./_fixtures/posters/land-05.jpg",
+        "start": 28,
+        "end": 34,
+        "duration": 6,
+        "scene": "radial-tunnel"
+      },
+      {
+        "title": "Ember bloom",
+        "jobId": null,
+        "videoUrl": "./_fixtures/media/land-04.mp4",
+        "posterUrl": "./_fixtures/posters/land-04.jpg",
+        "start": 34,
+        "end": 40,
+        "duration": 6,
+        "scene": "particle-field"
+      }
+    ],
+    "chapterJobs": [
+      {
+        "id": "job_7a3c01",
+        "title": "Cold open",
+        "state": "done",
+        "progress": 100
+      },
+      {
+        "id": "job_7a3c02",
+        "title": "Liquid drift",
+        "state": "done",
+        "progress": 100
+      },
+      {
+        "id": "job_7a3c03",
+        "title": "Orbitals",
+        "state": "done",
+        "progress": 100
+      },
+      {
+        "id": "job_7a3c04",
+        "title": "Fractal pull-back",
+        "state": "done",
+        "progress": 100
+      },
+      {
+        "id": "job_7a3c05",
+        "title": "Radial tunnel",
+        "state": "done",
+        "progress": 100
+      },
+      {
+        "id": "job_7a3c06",
+        "title": "Ember bloom",
+        "state": "done",
+        "progress": 100
+      }
+    ],
+    "stitchJobId": "job_stitch_7a3c",
+    "result": {
+      "videoUrl": "./_fixtures/media/film-showreel.mp4",
+      "posterUrl": "./_fixtures/posters/film-showreel.jpg",
+      "bytes": 1133269,
+      "releaseUrl": "https://github.com/fafa433224/renderkit/releases/tag/videos-v2",
+      "galleryUrl": "./"
+    },
+    "error": null,
+    "createdAt": "2026-12-28T11:05:20.220Z",
+    "finishedAt": "2026-12-28T11:05:20.220Z",
+    "tags": [
+      "showreel",
+      "reel",
+      "2026"
+    ],
+    "warnings": []
+  },
+  {
+    "id": "film_b4e8f2c6a017",
+    "state": "done",
+    "title": "Vertical Product Story",
+    "concept": "A 9:16 story told in four chapters with a spoken hook and a synthwave pulse.",
+    "aspect": "9:16",
+    "duration": 26,
+    "transition": {
+      "type": "cut",
+      "duration": 0
+    },
+    "chapters": [
+      {
+        "title": "Hook",
+        "jobId": "job_9c1f4e7a2b53",
+        "videoUrl": "./_fixtures/media/port-01.mp4",
+        "posterUrl": "./_fixtures/posters/port-01.jpg",
+        "start": 0,
+        "end": 8,
+        "duration": 8,
+        "scene": "bokeh"
+      },
+      {
+        "title": "Pulse",
+        "jobId": "job_1c8a5e7d3b21",
+        "videoUrl": "./_fixtures/media/port-02.mp4",
+        "posterUrl": "./_fixtures/posters/port-02.jpg",
+        "start": 8,
+        "end": 14,
+        "duration": 6,
+        "scene": "spectrum-ring"
+      },
+      {
+        "title": "Countdown",
+        "jobId": "job_5e2a9f1c8d63",
+        "videoUrl": "./_fixtures/media/port-03.mp4",
+        "posterUrl": "./_fixtures/posters/port-03.jpg",
+        "start": 14,
+        "end": 20,
+        "duration": 6,
+        "scene": "starfield"
+      },
+      {
+        "title": "Logo",
+        "jobId": null,
+        "videoUrl": "./_fixtures/media/port-04.mp4",
+        "posterUrl": "./_fixtures/posters/port-04.jpg",
+        "start": 20,
+        "end": 26,
+        "duration": 6,
+        "scene": "geo-grid"
+      }
+    ],
+    "chapterJobs": [
+      {
+        "id": "job_b4e801",
+        "title": "Hook",
+        "state": "done",
+        "progress": 100
+      },
+      {
+        "id": "job_b4e802",
+        "title": "Pulse",
+        "state": "done",
+        "progress": 100
+      },
+      {
+        "id": "job_b4e803",
+        "title": "Countdown",
+        "state": "done",
+        "progress": 100
+      },
+      {
+        "id": "job_b4e804",
+        "title": "Logo",
+        "state": "done",
+        "progress": 100
+      }
+    ],
+    "stitchJobId": "job_stitch_b4e8",
+    "result": {
+      "videoUrl": "./_fixtures/media/film-vertical.mp4",
+      "posterUrl": "./_fixtures/posters/film-vertical.jpg",
+      "bytes": 173161,
+      "releaseUrl": "https://github.com/fafa433224/renderkit/releases/tag/videos-v2",
+      "galleryUrl": "./"
+    },
+    "error": null,
+    "createdAt": "2026-12-28T10:12:45.900Z",
+    "finishedAt": "2026-12-28T10:12:45.900Z",
+    "tags": [
+      "vertical",
+      "product"
+    ],
+    "warnings": []
+  },
+  {
+    "id": "film_c9d2a5f8b314",
+    "state": "done",
+    "title": "Loop Pack 003",
+    "concept": "Five seamless square loops for social backdrops, stitched with a dip transition.",
+    "aspect": "1:1",
+    "duration": 22,
+    "transition": {
+      "type": "dip",
+      "duration": 0.3
+    },
+    "chapters": [
+      {
+        "title": "Ember",
+        "jobId": "job_7d2f9b4c6e10",
+        "videoUrl": "./_fixtures/media/sq-01.mp4",
+        "posterUrl": "./_fixtures/posters/sq-01.jpg",
+        "start": 0,
+        "end": 6,
+        "duration": 6,
+        "scene": "geo-grid"
+      },
+      {
+        "title": "Circuit",
+        "jobId": "job_d7f3a5b9c412",
+        "videoUrl": "./_fixtures/media/sq-04.mp4",
+        "posterUrl": "./_fixtures/posters/sq-04.jpg",
+        "start": 6,
+        "end": 10,
+        "duration": 4,
+        "scene": "circuit-flow"
+      },
+      {
+        "title": "Bloom",
+        "jobId": null,
+        "videoUrl": "./_fixtures/media/sq-02.mp4",
+        "posterUrl": "./_fixtures/posters/sq-02.jpg",
+        "start": 10,
+        "end": 14,
+        "duration": 4,
+        "scene": "radial-tunnel"
+      },
+      {
+        "title": "Tide",
+        "jobId": null,
+        "videoUrl": "./_fixtures/media/sq-03.mp4",
+        "posterUrl": "./_fixtures/posters/sq-03.jpg",
+        "start": 14,
+        "end": 18,
+        "duration": 4,
+        "scene": "liquid-blobs"
+      },
+      {
+        "title": "Gold",
+        "jobId": null,
+        "videoUrl": "./_fixtures/media/sq-05.mp4",
+        "posterUrl": "./_fixtures/posters/sq-05.jpg",
+        "start": 18,
+        "end": 22,
+        "duration": 4,
+        "scene": "sunset-drive"
+      }
+    ],
+    "chapterJobs": [
+      {
+        "id": "job_c9d201",
+        "title": "Ember",
+        "state": "done",
+        "progress": 100
+      },
+      {
+        "id": "job_c9d202",
+        "title": "Circuit",
+        "state": "done",
+        "progress": 100
+      },
+      {
+        "id": "job_c9d203",
+        "title": "Bloom",
+        "state": "done",
+        "progress": 100
+      },
+      {
+        "id": "job_c9d204",
+        "title": "Tide",
+        "state": "done",
+        "progress": 100
+      },
+      {
+        "id": "job_c9d205",
+        "title": "Gold",
+        "state": "done",
+        "progress": 100
+      }
+    ],
+    "stitchJobId": "job_stitch_c9d2",
+    "result": {
+      "videoUrl": "./_fixtures/media/film-loops.mp4",
+      "posterUrl": "./_fixtures/posters/film-loops.jpg",
+      "bytes": 168684,
+      "releaseUrl": "https://github.com/fafa433224/renderkit/releases/tag/videos-v2",
+      "galleryUrl": "./"
+    },
+    "error": null,
+    "createdAt": "2026-12-27T21:40:31.311Z",
+    "finishedAt": "2026-12-27T21:40:31.311Z",
+    "tags": [],
+    "warnings": [
+      "Chapter 2 used draft quality (JPEG capture)"
+    ]
+  }
+]
