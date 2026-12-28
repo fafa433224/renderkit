@@ -112,6 +112,42 @@ export function createInstaBox(env) {
     fileStream(id, path) {
       return call("GET", `/machines/${id}/files/content`, { query: { path }, raw: true, timeoutMs: 0 });
     },
+    /**
+     * Large-file download as a ReadableStream of ranged chunks (InstaBox serves `Accept-Ranges: bytes`
+     * with an ETag). Single-stream downloads of ~100 MB+ were dropped ("Network connection lost");
+     * ranges are independent requests, so each one is retried and the upload keeps a bounded memory.
+     */
+    fileStreamRanged(id, path, size, { chunkSize = 8 * 1024 * 1024 } = {}) {
+      let offset = 0;
+      let etag = null;
+      return new ReadableStream({
+        async pull(controller) {
+          if (offset >= size) {
+            controller.close();
+            return;
+          }
+          const end = Math.min(size - 1, offset + chunkSize - 1);
+          let bytes = null;
+          for (let attempt = 1; attempt <= 4 && !bytes; attempt++) {
+            try {
+              const res = await call("GET", `/machines/${id}/files/content`, { query: { path }, headers: { Range: `bytes=${offset}-${end}`, ...(etag ? { "If-Range": etag } : {}) }, raw: true, timeoutMs: 120000 });
+              etag = etag || res.headers.get("etag");
+              const buf = new Uint8Array(await res.arrayBuffer());
+              if (buf.length !== end - offset + 1) throw new InstaBoxError(502, "short_read", `Range read returned ${buf.length} bytes for ${offset}-${end}.`);
+              bytes = buf;
+            } catch (err) {
+              if (attempt === 4) {
+                controller.error(err);
+                return;
+              }
+              await new Promise((r) => setTimeout(r, 1000 * attempt));
+            }
+          }
+          offset += bytes.length;
+          controller.enqueue(bytes);
+        },
+      });
+    },
     async activityLease(id, leaseId, ttlSeconds = 3600) {
       return call("PUT", `/machines/${id}/activity-leases/${encodeURIComponent(leaseId)}`, {
         headers: { "Content-Type": "application/json" },

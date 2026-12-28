@@ -751,8 +751,8 @@ export class RenderKitQueue {
         const ext = job.outputExt || "mp4";
         const size = Number(String((await this.ib.exec(mid, `stat -c%s /data/job/out/out.${ext} 2>/dev/null || echo 0`, { timeoutSeconds: 20 })).stdout || "").trim()) || 0;
         if (size < 1000) throw Object.assign(new Error(`Rendered file is missing or too small (${size} bytes).`), { code: "output_missing" });
-        const stream = await this.ib.fileStream(mid, `/data/job/out/out.${ext}`);
-        const asset = await gh.uploadAsset(release, `${job.id}.${ext}`, stream.body, OUT_CONTENT[ext] || "application/octet-stream", size);
+        const body = size > 16 * 1024 * 1024 ? this.ib.fileStreamRanged(mid, `/data/job/out/out.${ext}`, size) : (await this.ib.fileStream(mid, `/data/job/out/out.${ext}`)).body;
+        const asset = await gh.uploadAsset(release, `${job.id}.${ext}`, body, OUT_CONTENT[ext] || "application/octet-stream", size);
         let posterUrl = null;
         if (ext === "mp4") {
           const psize = Number(String((await this.ib.exec(mid, "stat -c%s /data/job/out/poster.jpg 2>/dev/null || echo 0", { timeoutSeconds: 20 })).stdout || "").trim()) || 0;

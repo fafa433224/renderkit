@@ -135,7 +135,7 @@ export async function stitchFilm({ payload, jobDir = JOB_DIR, progress = () => {
   const outPath = path.join(outDir, "out.mp4");
   const totalFrames = Math.round(total * fps);
   progress("encode_stitch", 60, { msg: `Stitching ${files.length} chapters (${xfadeName(type)})` });
-  await ffmpeg([...inputs, "-filter_complex", filters.join(";"), "-map", `[${type === "cut" || files.length === 1 ? "vout" : lastV}]`, "-map", "[aout]", "-t", total.toFixed(3), "-c:v", "libx264", "-crf", "17", "-preset", "medium", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", String(SR), "-movflags", "+faststart", outPath], {
+  await ffmpeg([...inputs, "-filter_complex", filters.join(";"), "-map", `[${type === "cut" || files.length === 1 ? "vout" : lastV}]`, "-map", "[aout]", "-t", total.toFixed(3), "-c:v", "libx264", "-crf", "18", "-maxrate", "6M", "-bufsize", "12M", "-preset", "medium", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", String(SR), "-movflags", "+faststart", outPath], {
     totalFrames,
     timeoutMs: 120000 + total * 2500,
     onProgress: (frac, frame) => progress("encode_stitch", 60 + Math.round(frac * 34), { frame, totalFrames, progress: frac, msg: `Encoding film (${Math.round(frac * 100)}%)` }),

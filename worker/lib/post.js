@@ -194,7 +194,7 @@ export async function encodeVideo({ spec, framesDir, audioFile, outPath, onProgr
     ...(hasAudio ? ["-i", audioFile] : []),
     "-filter_complex", graph,
     "-map", "[vout]", ...(hasAudio ? ["-map", "[aout]"] : []),
-    "-c:v", "libx264", "-preset", q.preset || "medium", "-crf", String(q.crf || 17), "-pix_fmt", "yuv420p",
+    "-c:v", "libx264", "-preset", q.preset || "medium", "-crf", String(q.crf || 17), "-maxrate", "10M", "-bufsize", "20M", "-pix_fmt", "yuv420p",
     "-profile:v", "high", "-r", String(fps), "-frames:v", String(N), "-t", String(duration),
     ...(hasAudio ? ["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-shortest"] : []),
     "-movflags", "+faststart", tmp,
