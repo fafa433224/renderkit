@@ -1,1 +1,13 @@
-[]
+[
+  {
+    "id": "job_306f4ffd6fa4",
+    "title": "RenderKit Genesis Pulse",
+    "concept": "Real-time GLSL wave interference synchronized with SuperCollider NRT and Kokoro voiceover.",
+    "aspect": "16:9",
+    "width": 640,
+    "height": 360,
+    "duration": 2,
+    "videoUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v1/job_306f4ffd6fa4.mp4",
+    "createdAt": "2026-12-28T07:46:41.474Z"
+  }
+]
