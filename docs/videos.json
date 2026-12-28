@@ -1,5 +1,27 @@
 [
   {
+    "id": "job_90f23b9a3479",
+    "title": "The Machine",
+    "concept": "Procedural audiovisual render",
+    "aspect": "16:9",
+    "width": 1280,
+    "height": 720,
+    "fps": 30,
+    "duration": 60,
+    "videoUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_90f23b9a3479.mp4",
+    "posterUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_90f23b9a3479.jpg",
+    "createdAt": "2026-12-28T18:19:28.848Z",
+    "tags": [],
+    "scene": "circuit-flow",
+    "musicStyle": "techno",
+    "hasVoiceover": true,
+    "version": "v2",
+    "filmId": "film_e406f46b6991",
+    "chapter": 2,
+    "renderSeconds": null,
+    "output": "mp4"
+  },
+  {
     "id": "job_0b447891e6c2",
     "title": "The Grammar",
     "concept": "Procedural audiovisual render",
