@@ -534,142 +534,205 @@ async function resolveSnapshotId(env, nameOrId) {
   return match.id;
 }
 
-async function waitForMachineRunning(env, machineId, timeoutMs = 180000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const res = await instaboxFetch(env, `/machines/${machineId}`);
-    const m = await res.json();
-    if (m.state === "running" && m.runtime?.ready !== false) {
-      return m;
-    }
-    if (m.state === "failed" || m.state === "deleted") {
-      throw new Error(`InstaBox machine ${machineId} entered state ${m.state}`);
-    }
-    await new Promise((r) => setTimeout(r, 2000));
-  }
-  throw new Error(`Timed out waiting for InstaBox machine ${machineId} to start.`);
+function isTerminalState(state) {
+  return state === "done" || state === "failed" || state === "timeout";
 }
 
-async function runJob(env, jobId, payload, warnings) {
-  let machineId = null;
-  const startedAt = Date.now();
+function sanitizeJobForResponse(job) {
+  if (!job) return job;
+  const { payload: _drop, uploadResult: _up, createdAtMs: _c, lastKeepaliveMs: _k, ...pub } = job;
+  return pub;
+}
+
+async function advanceJob(env, jobId) {
+  const tickKey = `tick:${jobId}`;
+  const existingTick = await env.RENDERKIT_KV.get(tickKey, "json");
+  if (existingTick && existingTick.expiresAt > Date.now()) {
+    return env.RENDERKIT_KV.get(`job:${jobId}`, "json");
+  }
+
+  await env.RENDERKIT_KV.put(tickKey, JSON.stringify({ expiresAt: Date.now() + 25000 }), {
+    expirationTtl: 60,
+  });
+
+  let job = await env.RENDERKIT_KV.get(`job:${jobId}`, "json");
+  if (!job || isTerminalState(job.state)) {
+    await env.RENDERKIT_KV.delete(tickKey);
+    return job;
+  }
+
+  const startedAt = job.createdAtMs || Date.parse(job.createdAt) || Date.now();
+  let machineId = job.machineId || null;
 
   try {
-    await setJobState(env, jobId, { state: "creating", warnings });
-    const snapshotId = await resolveSnapshotId(env, env.SNAPSHOT_ID || "renderkit-v1");
-    const createRes = await instaboxFetch(env, "/machines", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Idempotency-Key": jobId,
-      },
-      body: JSON.stringify({
-        snapshotId,
-        vcpus: 4,
-        memMiB: 8192,
-      }),
-    });
-    const machine = await createRes.json();
-    machineId = machine.machineId || machine.machine?.id || machine.id;
-    await waitForMachineRunning(env, machineId);
+    if (Date.now() - startedAt > HARD_TIMEOUT_MS) {
+      await deleteMachine(env, machineId);
+      await env.RENDERKIT_KV.delete("active_job");
+      await env.RENDERKIT_KV.delete(`job_payload:${jobId}`);
+      job = await setJobState(env, jobId, {
+        state: "timeout",
+        error: "Hard 25-minute render timeout exceeded.",
+      });
+      return job;
+    }
 
-    await setJobState(env, jobId, { state: "uploading", machineId });
-    await execOnMachine(env, machineId, "mkdir -p /data/job/out /data/job/frames");
-    await uploadFileToMachine(env, machineId, "/data/job/payload.json", JSON.stringify({ jobId, ...payload }));
+    if (job.state === "queued") {
+      const snapshotId = await resolveSnapshotId(env, env.SNAPSHOT_ID || "renderkit-v1");
+      const createRes = await instaboxFetch(env, "/machines", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": jobId,
+        },
+        body: JSON.stringify({
+          snapshotId,
+          vcpus: 4,
+          memMiB: 8192,
+        }),
+      });
+      const machine = await createRes.json();
+      machineId = machine.machineId || machine.machine?.id || machine.id;
+      job = await setJobState(env, jobId, { state: "creating", machineId });
+    }
 
-    await setJobState(env, jobId, { state: "rendering" });
-    await execOnMachine(
-      env,
-      machineId,
-      "setsid bash -c 'bash /data/renderkit/worker/run.sh /data/job/payload.json > /data/job/run.log 2>&1' </dev/null >/dev/null 2>&1 &"
-    );
-
-    let lastKeepalive = Date.now();
-    let exitCode = null;
-
-    while (exitCode === null) {
-      if (Date.now() - startedAt > HARD_TIMEOUT_MS) {
-        await setJobState(env, jobId, { state: "timeout", error: "Hard 25-minute render timeout exceeded." });
-        return;
+    if (job.state === "creating") {
+      const res = await instaboxFetch(env, `/machines/${job.machineId}`);
+      const m = await res.json();
+      if (m.state === "failed" || m.state === "deleted") {
+        throw new Error(`InstaBox machine ${job.machineId} entered state ${m.state}`);
       }
+      if (m.state === "running" && m.runtime?.ready !== false) {
+        job = await setJobState(env, jobId, { state: "uploading" });
+      } else {
+        return job;
+      }
+    }
 
+    if (job.state === "uploading") {
+      const payload = await env.RENDERKIT_KV.get(`job_payload:${jobId}`, "json");
+      if (!payload) {
+        throw new Error(`Missing job payload in KV for ${jobId}`);
+      }
+      await execOnMachine(env, job.machineId, "mkdir -p /data/job/out /data/job/frames");
+      await uploadFileToMachine(
+        env,
+        job.machineId,
+        "/data/job/payload.json",
+        JSON.stringify({ jobId, ...payload })
+      );
+      await execOnMachine(
+        env,
+        job.machineId,
+        "setsid bash -c 'bash /data/renderkit/worker/run.sh /data/job/payload.json > /data/job/run.log 2>&1' </dev/null >/dev/null 2>&1 &"
+      );
+      job = await setJobState(env, jobId, {
+        state: "rendering",
+        lastKeepaliveMs: Date.now(),
+      });
+      return job;
+    }
+
+    if (job.state === "rendering") {
+      const lastKeepalive = job.lastKeepaliveMs || startedAt;
       if (Date.now() - lastKeepalive >= KEEPALIVE_INTERVAL_MS) {
-        await execOnMachine(env, machineId, "true", { noHistory: true }); // Anti-idle-pause keepalive
-        lastKeepalive = Date.now();
+        await execOnMachine(env, job.machineId, "true", { noHistory: true });
+        job = await setJobState(env, jobId, { lastKeepaliveMs: Date.now() });
       }
 
-      await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
       const check = await execOnMachine(
         env,
-        machineId,
+        job.machineId,
         "if [ -f /data/job/exit ]; then cat /data/job/exit; else echo RUNNING; fi",
         { noHistory: true }
       );
       const out = String(check.stdout || "").trim();
-      if (out !== "RUNNING" && out !== "") {
-        exitCode = Number(out);
+      if (out === "RUNNING" || out === "") {
+        return job;
       }
+      const exitCode = Number(out);
+      if (exitCode !== 0) {
+        const logRes = await execOnMachine(env, job.machineId, "tail -n 60 /data/job/run.log || true", {
+          noHistory: true,
+        });
+        throw new Error(`Render worker exited with code ${exitCode}: ${logRes.stdout || ""}`);
+      }
+      job = await setJobState(env, jobId, { state: "uploading_to_github" });
     }
 
-    if (exitCode !== 0) {
-      const logRes = await execOnMachine(env, machineId, "tail -n 60 /data/job/run.log || true", { noHistory: true });
-      throw new Error(`Render worker exited with code ${exitCode}: ${logRes.stdout || ""}`);
+    if (job.state === "uploading_to_github") {
+      const release = await ensureGitHubRelease(env, "videos-v1");
+      const uploadResult = await streamMp4ToGitHubRelease(env, job.machineId, jobId, release);
+
+      const monthKey = `egress:${new Date().toISOString().slice(0, 7)}`;
+      const prevEgress = Number(await env.RENDERKIT_KV.get(monthKey)) || 0;
+      const nextEgress = prevEgress + uploadResult.bytes;
+      await env.RENDERKIT_KV.put(monthKey, String(nextEgress), { expirationTtl: 60 * 60 * 24 * 35 });
+
+      const warnings = [...(job.warnings || [])];
+      if (nextEgress > EGRESS_WARN_BYTES) {
+        warnings.push(`Monthly egress estimate ${(nextEgress / 1024 ** 3).toFixed(2)} GiB exceeds 50 GiB threshold.`);
+      }
+
+      job = await setJobState(env, jobId, {
+        state: "updating_gallery",
+        uploadResult,
+        releaseUrl: release.html_url,
+        egressBytes: uploadResult.bytes,
+        warnings,
+      });
     }
 
-    await setJobState(env, jobId, { state: "uploading_to_github" });
-    const release = await ensureGitHubRelease(env, "videos-v1");
-    const uploadResult = await streamMp4ToGitHubRelease(env, machineId, jobId, release);
-
-    // Track cumulative monthly egress awareness
-    const monthKey = `egress:${new Date().toISOString().slice(0, 7)}`;
-    const prevEgress = Number(await env.RENDERKIT_KV.get(monthKey)) || 0;
-    const nextEgress = prevEgress + uploadResult.bytes;
-    await env.RENDERKIT_KV.put(monthKey, String(nextEgress), { expirationTtl: 60 * 60 * 24 * 35 });
-    if (nextEgress > EGRESS_WARN_BYTES) {
-      warnings.push(`Monthly egress estimate ${(nextEgress / 1024 ** 3).toFixed(2)} GiB exceeds 50 GiB threshold.`);
+    if (job.state === "updating_gallery") {
+      const meta = job.meta || {};
+      const uploadResult = job.uploadResult;
+      const manifestEntry = {
+        id: jobId,
+        title: meta.title || "Untitled RenderKit Scene",
+        concept: meta.concept || "Procedural audiovisual composition",
+        aspect: meta.aspect || "16:9",
+        width: meta.width || 1280,
+        height: meta.height || 720,
+        duration: meta.duration || 5,
+        videoUrl: uploadResult.videoUrl,
+        ...(uploadResult.parts && uploadResult.parts.length > 1 ? { parts: uploadResult.parts } : {}),
+        createdAt: new Date().toISOString(),
+      };
+      await appendVideoToManifest(env, manifestEntry);
+      job = await setJobState(env, jobId, { state: "cleanup" });
     }
 
-    await setJobState(env, jobId, { state: "updating_gallery" });
-    const manifestEntry = {
-      id: jobId,
-      title: payload.title,
-      concept: payload.concept,
-      aspect: payload.aspect,
-      width: payload.width,
-      height: payload.height,
-      duration: payload.duration,
-      videoUrl: uploadResult.videoUrl,
-      ...(uploadResult.parts.length > 1 ? { parts: uploadResult.parts } : {}),
-      createdAt: new Date().toISOString(),
-    };
-    await appendVideoToManifest(env, manifestEntry);
+    if (job.state === "cleanup") {
+      await deleteMachine(env, job.machineId);
+      await env.RENDERKIT_KV.delete("active_job");
+      await env.RENDERKIT_KV.delete(`job_payload:${jobId}`);
 
-    await setJobState(env, jobId, { state: "cleanup" });
-    const galleryUrl = env.GALLERY_BASE_URL || `https://${(env.GITHUB_REPO || "owner/repo").split("/")[0]}.github.io/${(env.GITHUB_REPO || "owner/repo").split("/")[1]}/`;
+      const repoParts = (env.GITHUB_REPO || "owner/repo").split("/");
+      const galleryUrl = env.GALLERY_BASE_URL || `https://${repoParts[0]}.github.io/${repoParts[1]}/`;
+      job = await setJobState(env, jobId, {
+        state: "done",
+        videoUrl: job.uploadResult?.videoUrl,
+        releaseUrl: job.releaseUrl,
+        galleryUrl,
+      });
+    }
 
-    await setJobState(env, jobId, {
-      state: "done",
-      videoUrl: uploadResult.videoUrl,
-      releaseUrl: release.html_url,
-      galleryUrl,
-      egressBytes: uploadResult.bytes,
-      warnings,
-    });
+    return job;
   } catch (err) {
     console.error(`Job ${jobId} failed:`, err);
-    await setJobState(env, jobId, {
-      state: "failed",
-      error: err instanceof Error ? err.message : String(err),
-      warnings,
-    });
-  } finally {
-    // Non-negotiable cleanup: InstaBox is never a storage layer
     try {
       await deleteMachine(env, machineId);
     } catch (cleanupErr) {
       console.error(`Cleanup error for machine ${machineId}:`, cleanupErr);
     }
     await env.RENDERKIT_KV.delete("active_job");
+    await env.RENDERKIT_KV.delete(`job_payload:${jobId}`);
+    job = await setJobState(env, jobId, {
+      state: "failed",
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return job;
+  } finally {
+    await env.RENDERKIT_KV.delete(tickKey);
   }
 }
 
@@ -688,15 +751,29 @@ async function handleRenderSubmission(rawPayload, env, ctx, origin) {
   }
 
   const jobId = `job_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+  const p = validated.payload;
+  const nowMs = Date.now();
+
   await env.RENDERKIT_KV.put("active_job", jobId, { expirationTtl: 60 * 30 });
+  await env.RENDERKIT_KV.put(`job_payload:${jobId}`, JSON.stringify(p), { expirationTtl: 60 * 60 * 24 });
   await setJobState(env, jobId, {
     jobId,
     state: "queued",
-    createdAt: new Date().toISOString(),
+    createdAt: new Date(nowMs).toISOString(),
+    createdAtMs: nowMs,
     warnings: validated.warnings,
+    meta: {
+      title: p.title,
+      concept: p.concept,
+      aspect: p.aspect,
+      width: p.width,
+      height: p.height,
+      duration: p.duration,
+    },
   });
 
-  ctx.waitUntil(runJob(env, jobId, validated.payload, validated.warnings));
+  // Kick off machine provisioning immediately in the background
+  ctx.waitUntil(advanceJob(env, jobId));
 
   return {
     status: 202,
@@ -710,6 +787,13 @@ async function handleRenderSubmission(rawPayload, env, ctx, origin) {
 }
 
 export default {
+  async scheduled(event, env, ctx) {
+    const activeJobId = await env.RENDERKIT_KV.get("active_job");
+    if (activeJobId) {
+      ctx.waitUntil(advanceJob(env, activeJobId));
+    }
+  },
+
   async fetch(request, env, ctx) {
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: corsHeaders() });
@@ -732,9 +816,12 @@ export default {
     if (request.method === "GET" && url.pathname.startsWith("/status/")) {
       const jobId = url.pathname.slice("/status/".length).trim();
       if (!jobId) return jsonResponse({ error: "Missing jobId" }, 400);
-      const state = await env.RENDERKIT_KV.get(`job:${jobId}`, "json");
+      let state = await env.RENDERKIT_KV.get(`job:${jobId}`, "json");
       if (!state) return jsonResponse({ error: "Job not found" }, 404);
-      return jsonResponse(state);
+      if (!isTerminalState(state.state)) {
+        state = await advanceJob(env, jobId);
+      }
+      return jsonResponse(sanitizeJobForResponse(state));
     }
 
     if (request.method === "POST" && url.pathname === "/render") {
