@@ -356,7 +356,9 @@ export class RenderKitQueue {
   async submitFilm({ film, warnings = [], estimate, client = {} }) {
     const renders = film.segments.filter((s) => s.kind === "render");
     const total = renders.length + 1;
-    await this.checkBudgets(client, total, QUEUE_MAX_FILM);
+    // A film is one creative request: it costs a few rate-limit credits (not one per chapter).
+    const credits = Math.min(3, 1 + Math.ceil(renders.length / 4));
+    await this.checkBudgets(client, credits, QUEUE_MAX_FILM);
     const createdAt = nowIso();
     const filmId = newId("film");
     const record = {
