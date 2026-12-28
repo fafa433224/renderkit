@@ -2,240 +2,291 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>RenderKit — Code-to-Video Gallery</title>
-  <meta name="description" content="Zero-lag GitHub Pages gallery for procedural code-to-video and SuperCollider NRT renders." />
-  <style>
-    :root {
-      color-scheme: dark;
-      --bg: #050505;
-      --surface: #0e0e11;
-      --border: #242429;
-      --text: #f4f4f5;
-      --muted: #a1a1aa;
-      --accent: #f2b705;
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      background: var(--bg);
-      color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Plus Jakarta Sans", "Segoe UI", sans-serif;
-      line-height: 1.5;
-      -webkit-font-smoothing: antialiased;
-    }
-    header {
-      max-width: 1280px;
-      margin: 0 auto;
-      padding: 24px 24px 18px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 24px;
-      border-bottom: 1px solid var(--border);
-    }
-    .brand {
-      font-size: 1.25rem;
-      font-weight: 700;
-      letter-spacing: -0.02em;
-      white-space: nowrap;
-    }
-    nav {
-      display: flex;
-      align-items: center;
-      gap: 20px;
-      font-size: 0.875rem;
-      color: var(--muted);
-    }
-    nav a {
-      color: inherit;
-      text-decoration: none;
-      white-space: nowrap;
-    }
-    nav a:hover { color: var(--text); }
-    .filter-bar {
-      display: flex;
-      gap: 6px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 4px;
-    }
-    .filter-btn {
-      background: transparent;
-      border: none;
-      color: var(--muted);
-      font-size: 0.8125rem;
-      padding: 6px 12px;
-      border-radius: 6px;
-      cursor: pointer;
-      white-space: nowrap;
-    }
-    .filter-btn.active {
-      background: var(--accent);
-      color: #050505;
-      font-weight: 600;
-    }
-    main {
-      max-width: 1280px;
-      margin: 0 auto;
-      padding: 32px 24px 64px;
-    }
-    .intro {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: flex-end;
-      justify-content: space-between;
-      gap: 16px;
-      margin-bottom: 28px;
-    }
-    h1 {
-      font-size: clamp(1.75rem, 3vw, 2.5rem);
-      letter-spacing: -0.03em;
-      line-height: 1.15;
-    }
-    .count {
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-variant-numeric: tabular-nums;
-      font-size: 0.875rem;
-      color: var(--muted);
-    }
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-      gap: 20px;
-    }
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      overflow: hidden;
-      cursor: pointer;
-      transition: border-color 180ms ease, transform 180ms ease;
-    }
-    .card:hover {
-      border-color: #3f3f46;
-      transform: translateY(-2px);
-    }
-    .media-wrap {
-      position: relative;
-      width: 100%;
-      background: #09090b;
-      overflow: hidden;
-    }
-    .media-wrap video {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      display: block;
-    }
-    .card-body {
-      padding: 14px 16px;
-    }
-    .card-title {
-      font-size: 0.95rem;
-      font-weight: 600;
-      margin-bottom: 4px;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .card-meta {
-      font-size: 0.8rem;
-      color: var(--muted);
-      font-variant-numeric: tabular-nums;
-    }
-    .empty {
-      border: 1px dashed var(--border);
-      border-radius: 12px;
-      padding: 64px 24px;
-      text-align: center;
-      color: var(--muted);
-    }
-    .sentinel {
-      height: 24px;
-      margin-top: 24px;
-    }
-    .lightbox {
-      position: fixed;
-      inset: 0;
-      background: rgba(5, 5, 5, 0.92);
-      display: none;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-      z-index: 50;
-    }
-    .lightbox.open { display: flex; }
-    .lightbox-inner {
-      width: 100%;
-      max-width: 960px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      overflow: hidden;
-    }
-    .lightbox-bar {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 14px 18px;
-      border-bottom: 1px solid var(--border);
-    }
-    .lightbox-close {
-      background: transparent;
-      border: 1px solid var(--border);
-      color: var(--text);
-      padding: 6px 12px;
-      border-radius: 6px;
-      cursor: pointer;
-    }
-    .lightbox video {
-      width: 100%;
-      max-height: 75vh;
-      background: #000;
-      display: block;
-    }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>RenderKit Gallery — Rendered from code. Powered by a single URL.</title>
+  <meta name="description" content="RenderKit turns code into video: procedural scenes, SuperCollider audio and voiceover, rendered deterministically and published to GitHub Releases. Browse films and renders, then connect your AI through a single MCP URL." />
+  <meta name="color-scheme" content="dark" />
+  <meta name="theme-color" content="#050505" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="RenderKit" />
+  <meta property="og:title" content="RenderKit Gallery" />
+  <meta property="og:description" content="Rendered from code. Powered by a single URL." />
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=JetBrains+Mono:wght@400..600&family=Plus+Jakarta+Sans:wght@400..700&display=swap" media="print" onload="this.media='all'" />
+  <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=JetBrains+Mono:wght@400..600&family=Plus+Jakarta+Sans:wght@400..700&display=swap" /></noscript>
+  <link rel="stylesheet" href="./style.css" />
+  <script type="module" src="./app.js"></script>
 </head>
 <body>
-  <header>
-    <div class="brand">RenderKit</div>
-    <nav>
-      <a href="#gallery">Gallery</a>
-      <a href="./llms.txt">Agent Manual</a>
-      <a href="./videos.json">Manifest</a>
-    </nav>
-    <div class="filter-bar" role="tablist" aria-label="Aspect filter">
-      <button class="filter-btn active" data-aspect="all">All</button>
-      <button class="filter-btn" data-aspect="9:16">9:16</button>
-      <button class="filter-btn" data-aspect="16:9">16:9</button>
+  <a class="skip-link" href="#renders">Skip to renders</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="./" aria-label="RenderKit Gallery — home">
+        <svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true">
+          <rect width="64" height="64" rx="14" fill="#f2b705" />
+          <path d="M25 19.5v25a2.5 2.5 0 0 0 3.8 2.13l19.4-12.5a2.5 2.5 0 0 0 0-4.26L28.8 17.37A2.5 2.5 0 0 0 25 19.5z" fill="#050505" />
+        </svg>
+        <span class="brand-word">RenderKit</span>
+        <span class="brand-tag">Gallery</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Primary">
+        <a href="#films">Films</a>
+        <a href="#renders">Renders</a>
+        <a href="#connect">Connect an AI</a>
+        <span class="nav-sep" aria-hidden="true"></span>
+        <a href="./llms.txt">Agent manual</a>
+        <a href="./videos.json">Manifest</a>
+      </nav>
+
+      <form class="search" id="search-form" role="search" autocomplete="off">
+        <label class="visually-hidden" for="search">Search renders by title, concept, tag or scene</label>
+        <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></svg>
+        <input id="search" type="search" placeholder="Search title, tag, scene…" inputmode="search" spellcheck="false" />
+        <button class="search-clear" id="search-clear" type="button" aria-label="Clear search" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+        </button>
+      </form>
     </div>
   </header>
 
-  <main id="gallery">
-    <div class="intro">
-      <div>
-        <h1>Rendered Showreel</h1>
+  <main id="main">
+    <!-- Hero, Films and Renders are data-driven; app.js fills them from ./films.json and ./videos.json -->
+    <section class="hero container" id="hero" aria-label="Latest publish">
+      <div class="hero-skeleton" aria-hidden="true">
+        <div class="skeleton hero-sk-copy"></div>
+        <div class="skeleton hero-sk-media"></div>
       </div>
-      <div class="count" id="video-count">0 renders</div>
-    </div>
-    <div id="grid" class="grid"></div>
-    <div id="empty" class="empty" hidden>
-      No renders published yet. Submit a job to your Cloudflare Worker endpoint to populate <code>docs/videos.json</code>.
-    </div>
-    <div id="sentinel" class="sentinel"></div>
+    </section>
+
+    <section class="section container" id="films" aria-labelledby="films-title">
+      <header class="section-head">
+        <div>
+          <p class="eyebrow">Films</p>
+          <h2 class="section-title" id="films-title">Stitched stories</h2>
+          <p class="section-sub">Chapters rendered separately, joined on one shared timeline.</p>
+        </div>
+        <p class="count" id="films-count" aria-live="polite"></p>
+      </header>
+      <div class="films-grid" id="films-grid"></div>
+      <p class="empty" id="films-empty" hidden></p>
+    </section>
+
+    <section class="section container" id="renders" aria-labelledby="renders-title">
+      <header class="section-head">
+        <div>
+          <p class="eyebrow">Renders</p>
+          <h2 class="section-title" id="renders-title">Every render, newest first</h2>
+          <p class="section-sub">Each clip was computed from a scene preset, custom code or a GLSL shader — then captured frame by frame.</p>
+        </div>
+        <p class="count" id="renders-count" aria-live="polite"></p>
+      </header>
+
+      <div class="toolbar">
+        <div class="chips" id="chips" role="group" aria-label="Filter renders"></div>
+        <label class="sort"><span>Sort</span>
+          <select id="sort">
+            <option value="new">Newest</option>
+            <option value="long">Longest</option>
+            <option value="short">Shortest</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="grid" id="grid"></div>
+      <p class="grid-status" id="grid-status" aria-live="polite"></p>
+      <p class="empty" id="grid-empty" hidden></p>
+      <div class="sentinel" id="sentinel" aria-hidden="true"></div>
+    </section>
+
+    <section class="section container connect" id="connect" aria-labelledby="connect-title">
+      <header class="section-head">
+        <div>
+          <p class="eyebrow">Connect an AI</p>
+          <h2 class="section-title" id="connect-title">One URL. The whole pipeline.</h2>
+          <p class="section-sub">Point any MCP client at RenderKit and it can discover capabilities, render clips, stitch films and poll status — from a single HTTPS endpoint.</p>
+        </div>
+      </header>
+
+      <div class="connect-grid">
+        <article class="panel endpoint">
+          <h3 class="panel-title">MCP server</h3>
+          <p class="panel-sub">Streamable HTTP. No keys, no SDK.</p>
+          <div class="copy-row">
+            <code class="endpoint-code" id="mcp-url">https://renderkit.neuronbeyond.workers.dev/mcp</code>
+            <button class="btn btn-ghost btn-copy" type="button" data-copy="https://renderkit.neuronbeyond.workers.dev/mcp" data-copy-label="MCP link">
+              <span class="btn-label">Copy</span>
+            </button>
+          </div>
+          <h4 class="panel-subtitle">REST base URL</h4>
+          <div class="copy-row">
+            <code class="endpoint-code">https://renderkit.neuronbeyond.workers.dev</code>
+            <button class="btn btn-ghost btn-copy" type="button" data-copy="https://renderkit.neuronbeyond.workers.dev" data-copy-label="REST base URL">
+              <span class="btn-label">Copy</span>
+            </button>
+          </div>
+          <ul class="endpoint-routes">
+            <li><code>POST</code><span>/render</span></li>
+            <li><code>GET</code><span>/status/:id</span></li>
+            <li><code>GET</code><span>/health</span></li>
+            <li><code>GET</code><span>/openapi.json</span></li>
+          </ul>
+        </article>
+
+        <article class="panel snippets">
+          <h3 class="panel-title">Add it to your client</h3>
+          <div class="tabs" role="tablist" aria-label="Client configuration snippets">
+            <button class="tab" role="tab" id="tab-claude" aria-controls="pane-claude" aria-selected="true" tabindex="0">Claude Desktop · claude.ai</button>
+            <button class="tab" role="tab" id="tab-json" aria-controls="pane-json" aria-selected="false" tabindex="-1">Cursor · VS Code · Codex</button>
+            <button class="tab" role="tab" id="tab-curl" aria-controls="pane-curl" aria-selected="false" tabindex="-1">curl</button>
+          </div>
+
+          <div class="tabpane" role="tabpanel" id="pane-claude" aria-labelledby="tab-claude" tabindex="0">
+            <p class="tabpane-sub">Run once in a terminal; Claude Desktop and claude.ai pick up the remote server.</p>
+            <div class="code-row">
+              <pre><code id="code-claude">claude mcp add --transport http renderkit https://renderkit.neuronbeyond.workers.dev/mcp</code></pre>
+              <button class="btn btn-ghost btn-copy" type="button" data-copy-target="code-claude" data-copy-label="Claude command"><span class="btn-label">Copy</span></button>
+            </div>
+          </div>
+
+          <div class="tabpane" role="tabpanel" id="pane-json" aria-labelledby="tab-json" tabindex="0" hidden>
+            <p class="tabpane-sub">Paste into the client’s <code>mcp.json</code> / settings file.</p>
+            <div class="code-row">
+              <pre><code id="code-json">{
+  "mcpServers": {
+    "renderkit": {
+      "type": "http",
+      "url": "https://renderkit.neuronbeyond.workers.dev/mcp"
+    }
+  }
+}</code></pre>
+              <button class="btn btn-ghost btn-copy" type="button" data-copy-target="code-json" data-copy-label="JSON config"><span class="btn-label">Copy</span></button>
+            </div>
+          </div>
+
+          <div class="tabpane" role="tabpanel" id="pane-curl" aria-labelledby="tab-curl" tabindex="0" hidden>
+            <p class="tabpane-sub">Or skip MCP and submit a render directly.</p>
+            <div class="code-row">
+              <pre><code id="code-curl">curl -X POST https://renderkit.neuronbeyond.workers.dev/render \
+  -H "Content-Type: application/json" \
+  -d '{
+    "title": "Particle Field Intro",
+    "concept": "A product intro built from a single sentence.",
+    "scene": "particle-field",
+    "aspect": "16:9",
+    "duration": 5,
+    "audio": { "music": "synthwave" },
+    "tags": ["intro"]
+  }'</code></pre>
+              <button class="btn btn-ghost btn-copy" type="button" data-copy-target="code-curl" data-copy-label="curl example"><span class="btn-label">Copy</span></button>
+            </div>
+          </div>
+          <p class="snippets-foot">The full contract — limits, scene params, audio graph, film segments — lives in the <a href="./llms.txt">agent manual</a>.</p>
+        </article>
+
+        <article class="panel try">
+          <div class="panel-head">
+            <h3 class="panel-title">Try the live API</h3>
+            <span class="try-status" id="try-status" role="status" aria-live="polite">Idle — nothing has been called yet</span>
+          </div>
+          <p class="panel-sub">Nothing runs on page load. Each button makes exactly one request from your browser to the live control plane.</p>
+          <div class="try-buttons">
+            <button class="btn btn-secondary" type="button" data-api="health"><code>GET</code> /health</button>
+            <button class="btn btn-secondary" type="button" data-api="tools"><code>POST</code> /mcp · tools/list</button>
+            <button class="btn btn-secondary" type="button" data-api="openapi"><code>GET</code> /openapi.json</button>
+          </div>
+          <pre class="try-out" id="try-out" tabindex="0" aria-label="API response">Responses appear here as pretty-printed JSON.
+Pick a request above — read-only calls, no machine time is used.</pre>
+        </article>
+
+        <div class="link-cards">
+          <a class="link-card" href="https://renderkit.neuronbeyond.workers.dev/" target="_blank" rel="noopener noreferrer">
+            <span class="link-kicker">Studio</span>
+            <span class="link-name">Build in the browser</span>
+            <span class="link-desc">Visual editor on top of the same API</span>
+            <svg class="link-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8" /></svg>
+          </a>
+          <a class="link-card" href="https://github.com/fafa433224/renderkit" target="_blank" rel="noopener noreferrer">
+            <span class="link-kicker">GitHub</span>
+            <span class="link-name">Source code</span>
+            <span class="link-desc">Worker, runtime and scene presets</span>
+            <svg class="link-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8" /></svg>
+          </a>
+          <a class="link-card" href="https://github.com/fafa433224/renderkit/releases" target="_blank" rel="noopener noreferrer">
+            <span class="link-kicker">Releases</span>
+            <span class="link-name">MP4 assets</span>
+            <span class="link-desc">Every published render, as released</span>
+            <svg class="link-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8" /></svg>
+          </a>
+          <a class="link-card" href="https://renderkit.neuronbeyond.workers.dev/openapi.json" target="_blank" rel="noopener noreferrer">
+            <span class="link-kicker">OpenAPI</span>
+            <span class="link-name">REST schema</span>
+            <span class="link-desc">Machines can read it too</span>
+            <svg class="link-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8" /></svg>
+          </a>
+        </div>
+      </div>
+    </section>
   </main>
 
-  <div id="lightbox" class="lightbox" role="dialog" aria-modal="true">
-    <div class="lightbox-inner">
-      <div class="lightbox-bar">
-        <strong id="lb-title">Render</strong>
-        <button id="lb-close" class="lightbox-close">Close</button>
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true">
+          <rect width="64" height="64" rx="14" fill="#f2b705" />
+          <path d="M25 19.5v25a2.5 2.5 0 0 0 3.8 2.13l19.4-12.5a2.5 2.5 0 0 0 0-4.26L28.8 17.37A2.5 2.5 0 0 0 25 19.5z" fill="#050505" />
+        </svg>
+        <div>
+          <p class="footer-title">RenderKit</p>
+          <p class="footer-text">Procedural scenes, SuperCollider audio and Kokoro voiceover, captured deterministically in headless Chrome and published straight to GitHub.</p>
+        </div>
       </div>
-      <video id="lb-video" controls playsinline></video>
+      <nav class="footer-nav" aria-label="Footer">
+        <a href="./llms.txt">Agent manual</a>
+        <a href="./videos.json">Manifest</a>
+        <a href="https://github.com/fafa433224/renderkit" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://renderkit.neuronbeyond.workers.dev/" target="_blank" rel="noopener noreferrer">Studio</a>
+      </nav>
+      <p class="footer-powered">Powered by RenderKit · Cloudflare Workers · InstaBox · SuperCollider</p>
+      <p class="footer-credits">Headless Chrome capture · Kokoro TTS · Scenes, music and SFX catalogs are procedural — no stock assets.</p>
     </div>
-  </div>
+  </footer>
 
-  <script type="module" src="./app.js"></script>
+  <dialog class="player" id="player" aria-labelledby="player-title">
+    <div class="player-inner">
+      <header class="player-head">
+        <div class="player-heading">
+          <p class="player-eyebrow" id="player-eyebrow"></p>
+          <h2 class="player-title" id="player-title"></h2>
+        </div>
+        <button class="icon-btn player-close" type="button" data-close aria-label="Close player">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+        </button>
+      </header>
+      <div class="player-body">
+        <div class="player-main">
+          <div class="player-stage" id="player-stage">
+            <video class="player-video" id="player-video" controls playsinline></video>
+            <audio class="player-audio" id="player-audio" controls hidden></audio>
+          </div>
+          <div class="player-actions" id="player-actions"></div>
+          <p class="player-concept" id="player-concept"></p>
+          <dl class="player-facts" id="player-facts"></dl>
+          <div class="player-tags" id="player-tags"></div>
+          <p class="player-warnings" id="player-warnings" hidden></p>
+        </div>
+        <aside class="player-chapters" id="player-chapters" hidden></aside>
+      </div>
+    </div>
+  </dialog>
+
+  <p class="visually-hidden" id="live" aria-live="polite"></p>
+
+  <noscript>
+    <p class="noscript">This gallery needs JavaScript to load its manifests. Raw data: <a href="./videos.json">videos.json</a> · <a href="./films.json">films.json</a>.</p>
+  </noscript>
 </body>
 </html>
