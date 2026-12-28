@@ -791,10 +791,12 @@ export class RenderKitQueue {
       await this.setActive({ ...active, state: "cleanup" });
       return this.stepCleanup(job, { ...active, state: "cleanup" });
     } catch (err) {
-      if ((err.status && (err.status === 409 || err.status === 429 || err.status >= 500)) && (job.pubRetries || 0) < 6) {
+      const networkish = !err.status || isTransient(err) || /network connection|fetch failed|econn|timed? ?out|unreachable|network_error/i.test(err.message || "");
+      if ((networkish || err.status === 409 || err.status === 429 || err.status >= 500) && (job.pubRetries || 0) < 6) {
         job.pubRetries = (job.pubRetries || 0) + 1;
+        job.worker = { stage: "publish", msg: `publishing retry ${job.pubRetries}: ${truncate(err.message, 100)}` };
         this.putJob(job);
-        return this.schedule(4000);
+        return this.schedule(4000 * job.pubRetries);
       }
       return this.failJob(job, { code: err.code || "publish_failed", message: err.message }, active);
     }
@@ -1015,7 +1017,7 @@ export class RenderKitQueue {
     }
     const idx = film.chapterJobs.findIndex((c) => c.id === job.id);
     // Transient farm errors (quota, capacity, provisioning) requeue the chapter instead of failing the film.
-    const TRANSIENT = new Set(["quota_exceeded", "no_capacity", "create_failed", "provision_failed", "provision_timeout", "machine_lost", "runtime_upload_failed", "network_error"]);
+    const TRANSIENT = new Set(["quota_exceeded", "no_capacity", "create_failed", "provision_failed", "provision_timeout", "machine_lost", "runtime_upload_failed", "network_error", "publish_failed", "output_missing"]);
     if (job.state === "failed" && film.state !== "failed" && TRANSIENT.has(job.error?.code) && (job.filmRetries || 0) < 2) {
       const why = job.error?.code || "a transient error";
       job.filmRetries = (job.filmRetries || 0) + 1;
