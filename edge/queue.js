@@ -58,6 +58,11 @@ function isTransient(err) {
   return err instanceof InstaBoxError && (err.code === "network_error" || err.code === "host_unavailable" || err.status >= 500 && err.code !== "no_capacity");
 }
 
+/** The sandbox disappeared under a running job (quota race, platform restart): start over with a fresh machine. */
+function machineVanished(err) {
+  return err instanceof InstaBoxError && (err.code === "not_found" || err.code === "machine_not_found" || err.code === "machine_not_running");
+}
+
 function parseTailingJson(text) {
   const s = String(text || "");
   const start = s.indexOf("{");
@@ -682,6 +687,18 @@ export class RenderKitQueue {
       await this.setActive({ jobId: job.id, state: "rendering", since: active.since, machineId: mid });
       return this.schedule();
     } catch (err) {
+      if (machineVanished(err) && (job.machineLostRetries || 0) < 2) {
+        job.machineLostRetries = (job.machineLostRetries || 0) + 1;
+        job.machineId = null;
+        job.state = "creating";
+        job.stage = "machine";
+        job.quotaCleanup = false;
+        job.capacityRetries = 0;
+        job.worker = { stage: "machine", msg: `render machine vanished; creating a new one (${job.machineLostRetries})` };
+        this.putJob(job);
+        await this.setActive({ jobId: job.id, state: "creating", since: Date.now(), machineId: null });
+        return this.schedule(3000);
+      }
       if (isTransient(err) && (job.transientRetries || 0) < MAX_TRANSIENT_RETRIES) {
         job.transientRetries = (job.transientRetries || 0) + 1;
         this.putJob(job);
@@ -733,6 +750,18 @@ export class RenderKitQueue {
       await this.setActive({ ...active, state: "publishing" });
       return this.stepPublishing(job, { ...active, state: "publishing" });
     } catch (err) {
+      if (machineVanished(err) && (job.machineLostRetries || 0) < 2) {
+        job.machineLostRetries = (job.machineLostRetries || 0) + 1;
+        job.machineId = null;
+        job.state = "creating";
+        job.stage = "machine";
+        job.quotaCleanup = false;
+        job.capacityRetries = 0;
+        job.worker = { stage: "machine", msg: `render machine vanished mid-render; starting over (${job.machineLostRetries})` };
+        this.putJob(job);
+        await this.setActive({ jobId: job.id, state: "creating", since: Date.now(), machineId: null });
+        return this.schedule(3000);
+      }
       if (isTransient(err) && (job.hostRetries || 0) < MAX_TRANSIENT_RETRIES) {
         job.hostRetries = (job.hostRetries || 0) + 1;
         this.putJob(job);
@@ -1017,7 +1046,7 @@ export class RenderKitQueue {
     }
     const idx = film.chapterJobs.findIndex((c) => c.id === job.id);
     // Transient farm errors (quota, capacity, provisioning) requeue the chapter instead of failing the film.
-    const TRANSIENT = new Set(["quota_exceeded", "no_capacity", "create_failed", "provision_failed", "provision_timeout", "machine_lost", "runtime_upload_failed", "network_error", "publish_failed", "output_missing"]);
+    const TRANSIENT = new Set(["quota_exceeded", "no_capacity", "create_failed", "provision_failed", "provision_timeout", "machine_lost", "runtime_upload_failed", "network_error", "publish_failed", "output_missing", "not_found", "machine_not_running"]);
     if (job.state === "failed" && film.state !== "failed" && TRANSIENT.has(job.error?.code) && (job.filmRetries || 0) < 2) {
       const why = job.error?.code || "a transient error";
       job.filmRetries = (job.filmRetries || 0) + 1;
