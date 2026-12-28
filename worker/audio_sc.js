@@ -170,7 +170,7 @@ ${scoreRows.join(",\n")}
     const { stdout, stderr } = await execFileAsync(
       "bash",
       ["-c", `QT_QPA_PLATFORM=offscreen sclang "${scoreScriptPath}" </dev/null`],
-      { timeout: 60000 }
+      { timeout: 120000 }
     );
     const logs = `${stdout || ""}\n${stderr || ""}`;
     if (logs.includes("Error: parsing error") || logs.includes("FAILURE IN SERVER") || !logs.includes("SC_NRT_DONE")) {
