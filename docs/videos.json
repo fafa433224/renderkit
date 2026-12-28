@@ -1,5 +1,16 @@
 [
   {
+    "id": "job_298a57b16360",
+    "title": "RenderKit v2 probe - liveness",
+    "concept": "Liveness probe for the live RenderKit v2 rebuild.",
+    "aspect": "16:9",
+    "width": 640,
+    "height": 360,
+    "duration": 2,
+    "videoUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v1/job_298a57b16360.mp4",
+    "createdAt": "2026-12-28T13:52:05.887Z"
+  },
+  {
     "id": "job_58f72e36620b",
     "title": "RenderKit E2E Health Check 2026-12-28",
     "concept": "Live end-to-end verification of GLSL video, SuperCollider NRT audio, and Kokoro voiceover.",
@@ -12,7 +23,7 @@
   },
   {
     "id": "job_0217cc73cc01",
-    "title": "RenderKit v1 â Pure Compute Cinema",
+    "title": "RenderKit v1 Ã¢ÂÂ Pure Compute Cinema",
     "concept": "Compute a 3D raymarched acoustic world from a single HTTP link with zero prebuilt assets.",
     "aspect": "16:9",
     "width": 1280,
