@@ -597,20 +597,29 @@ export class RenderKitQueue {
         return this.schedule();
       }
       if (err.code === "snapshot_not_found" || err.code === "missing_snapshot") await this.setMeta({ snapshotId: null });
-      if (err instanceof InstaBoxError && err.code === "quota_exceeded" && !job.quotaCleanup) {
-        // The free plan allows a single sandbox: a stale one (earlier session, crashed job) blocks creation.
-        // Delete every sandbox that is not rendering a live job, then retry once.
-        job.quotaCleanup = true;
-        let list = [];
-        try { list = await this.ib.listMachines(); } catch (e) { job.worker = { stage: "machine", msg: `quota reached; cannot list sandboxes: ${truncate(e.message, 120)}` }; }
-        let freed = 0;
-        for (const m of list) {
-          if (!m || !m.id || m.id === active.machineId) continue;
-          try { await this.ib.deleteMachine(m.id); freed++; } catch { /* best effort */ }
+      if (err instanceof InstaBoxError && err.code === "quota_exceeded") {
+        // The free plan allows a single sandbox. The slot is usually held by the previous job's machine
+        // while its deletion settles, or by a stale sandbox from an earlier session: wait with back-off
+        // (deleting stale sandboxes once) instead of failing the job.
+        job.capacityRetries = (job.capacityRetries || 0) + 1;
+        if (!job.quotaCleanup) {
+          job.quotaCleanup = true;
+          let list = [];
+          try { list = await this.ib.listMachines(); } catch { /* best effort */ }
+          let freed = 0;
+          for (const m of list) {
+            if (!m || !m.id || m.id === active.machineId || m.state === "deleting") continue;
+            try { await this.ib.deleteMachine(m.id); freed++; } catch { /* best effort */ }
+          }
+          if (freed) console.log(`freed ${freed} stale InstaBox sandbox for ${job.id}`);
         }
-        job.worker = { stage: "machine", msg: `freed ${freed} stale InstaBox sandbox, retrying` };
+        job.worker = { stage: "machine", msg: `waiting for a free sandbox slot (${job.capacityRetries})` };
         this.putJob(job);
-        return this.schedule(3000);
+        await this.setActive({ ...active, wait: "capacity-wait" });
+        if (job.capacityRetries > MAX_CAPACITY_RETRIES) {
+          return this.failJob(job, { code: "quota_exceeded", message: `InstaBox still reports no free sandbox slot after ${MAX_CAPACITY_RETRIES} tries: ${err.message}` }, active);
+        }
+        return this.schedule(Math.min(20000, 3000 * job.capacityRetries));
       }
       return this.failJob(job, { code: err.code || "create_failed", message: err.message }, active);
     }
