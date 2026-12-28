@@ -72,6 +72,10 @@ export function createGitHub(env) {
       const [owner, name] = String(repo || "owner/repo").split("/");
       return { owner, name };
     },
+    /** The release that receives rendered outputs (same metadata from the Durable Object and the Worker). */
+    async ensureRenderRelease(tag) {
+      return this.ensureRelease(tag, "RenderKit renders", "Videos rendered by RenderKit — code to video with SuperCollider music/SFX and Kokoro voiceover. Studio + MCP: https://renderkit.neuronbeyond.workers.dev");
+    },
     async ensureRelease(tag, name, body) {
       return withRetry(async () => {
         const existing = await req("GET", `/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`).catch((e) => (e.status === 404 ? null : Promise.reject(e)));

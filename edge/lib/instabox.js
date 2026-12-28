@@ -109,8 +109,8 @@ export function createInstaBox(env) {
     async putFile(id, path, bytes, { mode = "0644", parents = true } = {}) {
       return call("PUT", `/machines/${id}/files`, { query: { path, mode, parents }, headers: { "Content-Type": "application/octet-stream" }, body: bytes });
     },
-    fileStream(id, path) {
-      return call("GET", `/machines/${id}/files/content`, { query: { path }, raw: true, timeoutMs: 0 });
+    fileStream(id, path, timeoutMs = 0) {
+      return call("GET", `/machines/${id}/files/content`, { query: { path }, raw: true, timeoutMs });
     },
     /**
      * Large-file download as a ReadableStream of ranged chunks (InstaBox serves `Accept-Ranges: bytes`

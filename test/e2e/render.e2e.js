@@ -397,6 +397,8 @@ describe("RenderKit v2 end to end (wrangler dev --local + instabox-mock)", () =>
       JOBS_PER_DAY_PER_IP: "200",
       // lower it to force every asset through the ranged / FixedLengthStream upload path
       BIG_ASSET_BYTES: process.env.BIG_ASSET_BYTES || "16777216",
+      // force every output through the Worker-side upload handoff: MAX_DIRECT_UPLOAD_BYTES=1000
+      ...(process.env.MAX_DIRECT_UPLOAD_BYTES ? { MAX_DIRECT_UPLOAD_BYTES: process.env.MAX_DIRECT_UPLOAD_BYTES } : {}),
     };
     const varArgs = Object.entries(vars).flatMap(([k, v]) => ["--var", `${k}:${v}`]);
     workerProc = start(
@@ -588,6 +590,7 @@ describe("RenderKit v2 end to end (wrangler dev --local + instabox-mock)", () =>
     assert.equal(done.runtime.hash, health.runtimeHash, "the job ran the current bundle");
     assert.equal(done.runtime.version, health.runtimeVersion);
     assert.ok(done.elapsedSec > 0);
+    assert.ok(["do", "do-ranged", "worker"].includes(done.publishedVia), `publishedVia ${done.publishedVia}`);
     for (const k of ["frames", "fps", "durationSec", "sizeBytes", "outputExt", "totalMs", "msPerFrame", "pages"]) assert.ok(done.stats && k in done.stats, `stats.${k}`);
     assert.equal(done.stats.frames, 45, "3 s × 15 fps");
     assert.equal(done.stats.fps, 15);

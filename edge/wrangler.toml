@@ -25,6 +25,12 @@ run_worker_first = [
   "/openapi.json",
   "/.well-known/*",]
 
+# Self binding: the Durable Object asks the Worker (its own request context, no 100 MiB body cap) to upload
+# outputs larger than the Durable Object limit (see worker.js uploadHandoff).
+[[services]]
+binding = "SELF"
+service = "renderkit"
+
 [[durable_objects.bindings]]
 name = "RENDERKIT_QUEUE"
 class_name = "RenderKitQueue"
@@ -44,6 +50,9 @@ JOBS_PER_HOUR_PER_IP = "10"
 JOBS_PER_DAY_PER_IP = "40"
 RELEASE_TAG = "videos-v2"
 SNAPSHOT_FALLBACK = "renderkit-v1"
+# Outputs above this size (95 MiB) are uploaded by the Worker itself: a Durable Object can send at most
+# 100 MiB per request. Outputs above BIG_ASSET_BYTES (default 16 MiB) stream in ranged chunks.
+MAX_DIRECT_UPLOAD_BYTES = "99614720"
 
 [triggers]
 crons = ["* * * * *"]

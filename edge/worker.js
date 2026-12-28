@@ -15,6 +15,8 @@ import { COMMON_SCENE_PARAMS, SCENES, SCENE_IDS } from "../worker/lib/scene_inde
 import { SFX_CATALOG, SFX_GROUPS } from "../worker/lib/sfx_catalog.js";
 import { BASS_INSTRUMENTS, DRUM_PATTERNS, LEAD_INSTRUMENTS, MODES, MUSIC_STYLES, MUSIC_STYLE_IDS, PAD_INSTRUMENTS } from "../worker/lib/music_styles.js";
 import { RUNTIME_HASH, RUNTIME_VERSION } from "./runtime-bundle.js";
+import { createInstaBox } from "./lib/instabox.js";
+import { createGitHub } from "./lib/github.js";
 
 export { RenderKitQueue };
 
@@ -76,6 +78,43 @@ async function rpc(env, op, args = {}) {
   return body.data;
 }
 
+/**
+ * Finish a Worker-side upload of a large output. Durable Objects can send at most 100 MiB per request, so
+ * outputs above the queue's directUploadMax() are handed over (takePublish) and posted from here with a
+ * straight machine → GitHub pipe (no buffering). The cron pump runs it unbounded; request paths run it
+ * opportunistically for small files with a short lease (waitUntil ends ~30 s after the response).
+ */
+async function uploadHandoff(env, { maxBytes = Infinity, leaseMs = 12 * 60_000, jobId = null, self = false } = {}) {
+  const job = await rpc(env, "takePublish", { maxBytes, leaseMs, jobId, self }).catch((e) => ({ error: e?.message || String(e) }));
+  if (!job || job.error) return { ok: false, error: job?.error || "nothing to upload" };
+  const t0 = Date.now();
+  try {
+    const ib = createInstaBox(env);
+    const gh = createGitHub(env);
+    const release = await gh.ensureRenderRelease(job.releaseTag);
+    const src = await ib.fileStream(job.machineId, `/data/job/out/out.${job.ext}`, 10 * 60_000);
+    const asset = await gh.uploadAsset(release, `${job.jobId}.${job.ext}`, src.body, job.contentType, job.size);
+    await rpc(env, "publishResult", { id: job.jobId, ok: true, asset: { id: asset.id, name: asset.name, browser_download_url: asset.browser_download_url } });
+    console.log(`job ${job.jobId}: ${(job.size / 1048576).toFixed(1)} MB uploaded through the Worker in ${Math.round((Date.now() - t0) / 1000)} s`);
+    return { ok: true, jobId: job.jobId, bytes: job.size, seconds: Math.round((Date.now() - t0) / 1000) };
+  } catch (err) {
+    console.error(`job ${job.jobId}: Worker-side upload failed: ${err?.message || err}`);
+    const error = `${err?.code ? `${err.code}: ` : ""}${err?.message || err}`;
+    await rpc(env, "publishResult", { id: job.jobId, ok: false, error }).catch(() => null);
+    return { ok: false, error };
+  }
+}
+
+/** Pump the queue and finish a pending Worker-side upload when it is small enough to complete in this context. */
+function kick(env, ctx) {
+  ctx.waitUntil(
+    (async () => {
+      await rpc(env, "pump").catch(() => null);
+      await uploadHandoff(env, { maxBytes: 16 * 1024 * 1024, leaseMs: 90_000 }).catch(() => null);
+    })()
+  );
+}
+
 async function metaInfo(env) {
   if (cache.meta && Date.now() - cache.at < 15000) return cache.meta;
   try {
@@ -94,7 +133,7 @@ async function waitJob(env, ctx, id, seconds) {
   const deadline = Date.now() + Math.min(55, Math.max(0, seconds)) * 1000;
   let job = (await rpc(env, "status", { id })).job;
   while (job && !TERMINAL.has(job.state) && Date.now() < deadline) {
-    ctx.waitUntil(rpc(env, "pump").catch(() => null));
+    kick(env, ctx);
     await sleep(Math.min(2500, deadline - Date.now()));
     job = (await rpc(env, "status", { id })).job;
   }
@@ -277,9 +316,16 @@ async function handle(request, env, ctx) {
       throw err;
     }
     cache.at = 0;
-    ctx.waitUntil(rpc(env, "pump").catch(() => null));
+    kick(env, ctx);
     const job = wait > 0 && res.job && !TERMINAL.has(res.job.state) ? await waitJob(env, ctx, res.job.id, wait) : res.job;
     return jsonResponse({ ...job, replay: res.replay, warnings: res.warnings || job.warnings, statusUrl: `${origin}/status/${job.id}`, estimate: v.estimate }, res.replay ? 200 : 202, cors({ Location: `${origin}/status/${job.id}` }));
+  }
+  // Internal: the Durable Object asks the Worker to upload a large output (Durable Objects are capped at
+  // 100 MiB per request). Idempotent; the queue leases the job, so a stray call only ever speeds things up.
+  if (path === "/api/publish" && request.method === "POST") {
+    const body = await readJsonBody(request, 4096).catch(() => ({}));
+    const out = await uploadHandoff(env, { jobId: typeof body?.jobId === "string" ? body.jobId : null, self: true });
+    return jsonResponse(out, out.ok ? 200 : 409, cors());
   }
   if ((path === "/api/films" || path === "/films") && request.method === "POST") {
     if (!originAllowed(request)) return jsonResponse(errorBody("origin_not_allowed", "This Origin is not permitted."), 403, cors());
@@ -295,12 +341,12 @@ async function handle(request, env, ctx) {
     }
     const res = await rpc(env, "submitFilm", { film: v.film, warnings: v.warnings, estimate: v.estimate, client });
     cache.at = 0;
-    ctx.waitUntil(rpc(env, "pump").catch(() => null));
+    kick(env, ctx);
     let film = res.film;
     if (wait > 0 && film && !["done", "failed"].includes(film.state)) {
       const deadline = Date.now() + wait * 1000;
       while (Date.now() < deadline) {
-        ctx.waitUntil(rpc(env, "pump").catch(() => null));
+        kick(env, ctx);
         await sleep(Math.min(4000, deadline - Date.now()));
         film = await rpc(env, "getFilm", { id: film.id });
         if (["done", "failed"].includes(film?.state)) break;
@@ -320,7 +366,7 @@ async function handle(request, env, ctx) {
     const id = jobMatch[1];
     let job = await waitJob(env, ctx, id, wait);
     if (!job) return jsonResponse(errorBody("not_found", "Job not found."), 404, cors());
-    if (job.state !== "done" && !TERMINAL.has(job.state)) ctx.waitUntil(rpc(env, "pump").catch(() => null));
+    if (job.state !== "done" && !TERMINAL.has(job.state)) kick(env, ctx);
     return jsonResponse(job, 200, cors({ ...(job.state === "queued" ? { "Retry-After": "3" } : {}) }));
   }
   if (jobMatch && request.method === "DELETE") {
@@ -334,7 +380,7 @@ async function handle(request, env, ctx) {
     const out = await rpc(env, "retry", { id: retryMatch[1] });
     if (out.error) return jsonResponse(errorBody(out.error.code, out.error.message), out.error.code === "not_retryable" ? 409 : out.error.code === "not_found" ? 404 : 400, cors());
     cache.at = 0;
-    ctx.waitUntil(rpc(env, "pump").catch(() => null));
+    kick(env, ctx);
     return jsonResponse(out.job, 202, cors());
   }
   if ((path === "/api/jobs" || path === "/jobs") && request.method === "GET") {
@@ -406,7 +452,14 @@ function progressStream(env, sid, signal) {
 
 export default {
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(rpc(env, "pump").catch((e) => console.error("cron pump failed", e?.message || e)));
+    ctx.waitUntil(
+      (async () => {
+        await rpc(env, "pump").catch((e) => console.error("cron pump failed", e?.message || e));
+        // Large outputs (> the queue's direct upload limit) are uploaded from this context: Durable Objects can
+        // send at most 100 MiB per request, the Worker's cron handler has 15 minutes.
+        await uploadHandoff(env, {}).catch((e) => console.error("cron upload failed", e?.message || e));
+      })()
+    );
   },
   async fetch(request, env, ctx) {
     try {
