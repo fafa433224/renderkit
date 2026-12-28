@@ -1,0 +1,6 @@
+{
+  "name": "RenderKit v1",
+  "description": "Code-to-video and generative SuperCollider audio orchestration studio for InstaBox Free Tier, Cloudflare Workers, and GitHub Pages.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

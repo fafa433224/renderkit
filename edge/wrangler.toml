@@ -1,0 +1,17 @@
+name = "renderkit-edge"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+[[kv_namespaces]]
+binding = "RENDERKIT_KV"
+id = "7c655efb94324d94a0f60e0246edac9b"
+
+[vars]
+SNAPSHOT_ID = "renderkit-v1"
+
+# Configure sensitive values exclusively via Wrangler secrets:
+#   wrangler secret put INSTABOX_API_KEY
+#   wrangler secret put GH_PAT
+#   wrangler secret put GITHUB_REPO
+#   wrangler secret put GALLERY_BASE_URL

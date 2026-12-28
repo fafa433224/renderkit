@@ -1,0 +1,31 @@
+# RenderKit v1 — Agent Manual
+
+RenderKit v1 turns code (HTML/CSS/JS/GLSL shaders + SuperCollider NRT audio graphs + Kokoro TTS voiceover) into deterministic MP4 renders published to GitHub Releases and listed on GitHub Pages.
+
+## Control Plane Endpoints (Cloudflare Worker)
+- GET  /llms.txt        Returns this manual
+- POST /mcp             MCP Streamable HTTP JSON-RPC (`initialize`, `tools/list`, `tools/call`)
+- POST /render          REST submission -> `202 { jobId, statusUrl }`
+- GET  /status/:jobId   Poll job state from KV until `state === "done"`
+- GET  /health          Health check
+
+## InstaBox Free Tier Guardrails
+- Concurrency: 1 machine at a time (`429` if busy)
+- Hardware: 4 vCPU / 8 GiB RAM / 20 GiB `/data` disk / NO GPU (`"gpu": true` returns `402`)
+- Defaults: 1280x720 (or 720x1280), 30 fps, 5s duration
+- Timeouts: 10-minute anti-idle keepalive `exec`; 25-minute hard job timeout
+- Storage: Zero persistent storage on InstaBox; MP4 streams directly to GitHub Releases (`videos-v1`), then machine is deleted.
+
+## Deterministic Virtual Clock & Shared Timeline
+Every scene runs inside Headless Chrome with:
+- `window.__RK__ = { width, height, fps, duration, aspect, seed, frame, time, safeZone }`
+- `window.__SEEK__(frame)` seeks Web Animations API and calls `window.renderFrame(time, frame, __RK__)`
+- `window.__EVENTS__` provides exact audio transient timestamps for audio-reactive visuals
+- `window.__CUTS__` provides expanded `rhythm.cutTimes` / `accelerando` / `beatLock` cuts
+- `window.__SEED__` provides a deterministic 32-bit job seed
+
+## Viral-Ready Contract (Computed, Not Templated)
+- Frame 0 must be visually complete (never blank)
+- Audio must include a transient at `t=0`
+- One concise `concept` per video, <= 4 visual beats
+- SuperCollider NRT master chain: `Median -> LeakDC -> Resample -> level-weighted tanh -> JPverb -> Compander -> Limiter(0.96, 0.01) -> LeakDC`
