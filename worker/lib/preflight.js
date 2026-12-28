@@ -12,6 +12,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { tools, RUNTIME_DIR, findBinary } from "./tools.js";
+import { CHROME_ARGS } from "./renderer.js";
 
 const require = createRequire(path.join(RUNTIME_DIR, "package.json"));
 const out = { version: JSON.parse(fs.readFileSync(path.join(RUNTIME_DIR, "package.json"), "utf8")).version, at: new Date().toISOString() };
@@ -74,7 +75,7 @@ if (out.sclang) {
 if (out.chrome && out.playwright) {
   try {
     const { chromium } = require("playwright");
-    const browser = await chromium.launch({ headless: true, executablePath: bin.chrome, args: ["--headless=new", "--no-sandbox", "--ignore-gpu-blocklist", "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--enable-webgl", "--disable-dev-shm-usage", "--disable-background-timer-throttling"] });
+    const browser = await chromium.launch({ headless: true, executablePath: bin.chrome, args: CHROME_ARGS });
     const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
     await page.setContent("<canvas id=c width=1280 height=720></canvas>");
     out.webgl = await page.evaluate(() => {

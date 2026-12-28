@@ -196,7 +196,10 @@ async function handle(request, env, ctx) {
       const L = limits(env);
       const m = await metaInfo(env);
       const idem = request.headers.get("idempotency-key") || null;
-      const call = (op, args) => rpc(env, op, args);
+      const call = async (op, args) => {
+        try { return { ok: true, data: await rpc(env, op, args) }; }
+        catch (e) { return { ok: false, error: { code: e.code || "internal_error", message: e.message || String(e), ...(e.status ? { status: e.status } : {}) } }; }
+      };
       const runner = createMcp({
         env, live, call, sessions,
         ctxBase: {

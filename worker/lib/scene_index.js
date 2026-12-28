@@ -66,7 +66,7 @@ export const SCENES = {
     params: { charset: { type: "string", default: " .:-=+*#%@" }, cell: { type: "integer", default: 12, min: 6, max: 32 }, invert: { type: "boolean", default: false } } },
   "circuit-flow": { desc: "Circuit-board traces with travelling data pulses and glowing nodes.", cost: 0.9, text: "optional",
     params: { spacing: { type: "integer", default: 72, min: 32, max: 200 }, pulses: { type: "integer", default: 60, min: 5, max: 300 }, split: { type: "number", default: 0.4, min: 0, max: 1 } } },
-  "glsl": { desc: "Your own GLSL fragment shader (pass `shader` or legacy `visual.scene`). Uniforms: u_time, u_resolution, u_energy, u_beat, u_cut, u_seed, u_bass, u_mid, u_high, u_progress.", cost: 5, webgl: true, text: false,
+  "glsl": { desc: "Your own GLSL fragment shader (pass `shader` or legacy `visual.scene`). Uniforms: u_time, u_resolution, u_energy, u_beat, u_cut, u_seed, u_bass, u_mid, u_high, u_progress.", cost: 8, webgl: true, text: false,
     params: {} },
 };
 

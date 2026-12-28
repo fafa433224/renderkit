@@ -18,7 +18,6 @@ import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileExists, log, tools, RUNTIME_DIR, hashSeed } from "./tools.js";
 
-const HF_MODEL_ID = "onnx-community/Kokoro-82M-v1.0-ONNX";
 const MODEL_DIRS = ["/data/models/kokoro", "/data/renderkit/kokoro", "/opt/kokoro"];
 const SR = 48000;
 const CHUNK_GAP = 0.18;
@@ -112,6 +111,29 @@ function ff(outFile, args, timeoutMs = 120000) {
   });
 }
 
+const HF_REPO = "onnx-community/Kokoro-82M-v1.0-ONNX";
+const MIRROR_URL = "https://www.modelscope.cn/api/v1/models/onnx-community/Kokoro-82M-v1.0-ONNX/repo?Revision=master&FilePath=";
+const MODEL_FILES = ["config.json", "tokenizer.json", "tokenizer_config.json", "onnx/model_quantized.onnx"];
+const MODEL_ROOT = process.env.RK_KOKORO_MODELS || "/data/renderkit/kokoro-models";
+
+/** Download the q8 model set from the ModelScope mirror (HF rate-limits some clouds) into a HF-style cache tree. */
+function fetchMirror() {
+  const dir = path.join(MODEL_ROOT, HF_REPO);
+  const curl = tools.curl();
+  if (!curl) return false;
+  for (const f of MODEL_FILES) {
+    const out = path.join(dir, f);
+    if (fileExists(out) && fs.statSync(out).size > 40 && !(f.endsWith(".onnx") && fs.statSync(out).size < 50e6)) continue;
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    const r = spawnSync(curl, ["-L", "--fail", "--silent", "--show-error", "--retry", "2", "-m", "900", "-o", out, MIRROR_URL + f], { encoding: "utf8", timeout: 960000 });
+    if (r.status !== 0 || !fileExists(out)) {
+      log(`tts: mirror download failed for ${f}: ${(r.stderr || "").slice(0, 160)}`);
+      return false;
+    }
+  }
+  return true;
+}
+
 async function loadEngine() {
   const cli = spawnSync("which", ["kokoro-cli"]).status === 0 ? "kokoro-cli" : null;
   const modelDir = MODEL_DIRS.find((d) => fileExists(path.join(d, "kokoro-v1.0.onnx")) && fileExists(path.join(d, "voices-v1.0.bin")));
@@ -125,25 +147,39 @@ async function loadEngine() {
     };
   }
   const { KokoroTTS } = require("kokoro-js");
-  let tts = null;
+  let KokoroTTSSingleton = null;
   let lastErr = null;
-  for (let attempt = 1; attempt <= 3 && !tts; attempt++) {
+  for (let attempt = 1; attempt <= 2 && !KokoroTTSSingleton; attempt++) {
     try {
-      tts = await KokoroTTS.from_pretrained(HF_MODEL_ID, { dtype: "q8", device: "cpu" });
+      KokoroTTSSingleton = await KokoroTTS.from_pretrained(HF_REPO, { dtype: "q8", device: "cpu" });
     } catch (err) {
       lastErr = err;
-      log(`tts: model load attempt ${attempt} failed: ${String(err.message).slice(0, 200)}`);
-      if (attempt < 3) await new Promise((r) => setTimeout(r, 5000 * attempt));
+      log(`tts: Hugging Face load attempt ${attempt} failed: ${String(err.message).slice(0, 160)}`);
+      if (attempt < 2) await new Promise((r) => setTimeout(r, 4000));
     }
   }
-  if (!tts) throw new Error(`Kokoro voice model could not be loaded (${String(lastErr?.message || lastErr).slice(0, 200)}). The render machine may be rate-limited or offline; retry the job, or remove "voiceover".`);
-  return {
-    name: "kokoro-js (Hugging Face download)",
-    synth: async (text, voice, out) => {
-      const audio = await tts.generate(text, { voice });
-      await audio.save(out);
-    },
-  };
+  let source = "Hugging Face";
+  if (!KokoroTTSSingleton) {
+    lastErr = new Error(`Kokoro model unavailable: ${String(lastErr?.message || lastErr).slice(0, 160)}`);
+    if (fetchMirror()) {
+      try {
+        const kokoroRequire = createRequire(require.resolve("kokoro-js"));
+        const { env } = kokoroRequire("@huggingface/transformers");
+        env.localModelPath = MODEL_ROOT;
+        env.allowRemoteModels = false;
+        KokoroTTSSingleton = await KokoroTTS.from_pretrained(HF_REPO, { dtype: "q8", device: "cpu" });
+        source = "ModelScope mirror";
+      } catch (err) {
+        log(`tts: mirror load failed: ${String(err.message).slice(0, 200)}`);
+      }
+    }
+  }
+  if (!KokoroTTSSingleton) throw new Error(`Kokoro voice model could not be loaded (${String(lastErr?.message || lastErr).slice(0, 200)}). Retry the job, or remove "voiceover".`);
+  const tts = KokoroTTSSingleton;
+  return { name: `kokoro-js (${source})`, synth: async (text, voice, out) => {
+    const audio = await tts.generate(text, { voice });
+    await audio.save(out);
+  } };
 }
 
 /**

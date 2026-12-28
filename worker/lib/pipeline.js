@@ -81,7 +81,7 @@ async function render(payload) {
   const ctx = {
     width: spec.width, height: spec.height, fps: spec.fps, duration: spec.duration, aspect: spec.aspect, seed: spec.seed,
     cuts: spec.rhythm?.cutTimes || [], events, voRanges: vo ? vo.segments.map((s) => [s.time, Math.min(spec.duration, s.time + s.dur)]) : [],
-    audio: audio.audioEnv, captions, paletteId: spec.scene.params?.palette, hasVoiceover: !!vo, bpm: audio.beats?.bpm || spec.audio.bpm,
+    audio: audio.audioEnv, captions, paletteId: spec.scene.params?.palette, hueShift: spec.scene.params?.hueShift || 0, bg: spec.scene.params?.bg || null, hasVoiceover: !!vo, bpm: audio.beats?.bpm || spec.audio.bpm,
     fontsDir: path.join(LIB, "..", "fonts"), jobDir: JOB_DIR, chapters: audio.chords, sections: audio.sections,
   };
   const page = buildScenePage(spec, ctx);
@@ -140,7 +140,7 @@ async function main() {
   const mode = process.argv[2] || "render";
   const payloadPath = process.argv[3] || path.join(JOB_DIR, "payload.json");
   const payload = JSON.parse(fs.readFileSync(payloadPath, "utf8"));
-  if (mode === "stitch") return stitch(payload);
+  if (mode === "stitch") return stitch(payload.spec || payload); // FIX: control plane writes { jobId, spec }
   if (mode === "render") return render(payload);
   throw new Error(`unknown mode ${mode}`);
 }

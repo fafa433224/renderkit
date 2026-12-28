@@ -10,13 +10,15 @@
     "dev:edge": "npm run build && npm run build:runtime && wrangler dev --port 8787",
     "build": "vite build",
     "build:runtime": "node scripts/build_runtime.js",
+    "build:docs": "node scripts/build_docs.js",
     "deploy": "npm run build && npm run build:runtime && wrangler deploy",
     "lint": "tsc --noEmit",
     "dev:studio": "node scripts/studio-mock-api.mjs & vite",
-    "test": "node scripts/build_runtime.js --check && node --test test/unit/",
-    "test:e2e": "node --test test/e2e/",
+    "test": "node scripts/build_runtime.js && node --test \"test/unit/*.test.js\"",
+    "test:e2e": "node --test \"test/e2e/*.e2e.js\"",
     "check": "npm run lint && npm test",
-    "mock": "node scripts/instabox-mock.js"
+    "mock": "node scripts/instabox-mock.js",
+    "serve": "node server.ts"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",

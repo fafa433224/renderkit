@@ -1,31 +1,211 @@
-# RenderKit v1 — Agent Manual
+# RenderKit v2.0.0 — Agent Manual (llms.txt)
 
-RenderKit v1 turns code (HTML/CSS/JS/GLSL shaders + SuperCollider NRT audio graphs + Kokoro TTS voiceover) into deterministic MP4 renders published to GitHub Releases and listed on GitHub Pages.
+RenderKit turns code into finished video: deterministic headless-Chrome capture (HTML/CSS/JS, canvas scenes or GLSL), a procedural SuperCollider music + SFX engine, Kokoro voiceover with burned-in captions, post FX, and multi-chapter films — on a free CPU farm. One HTTPS URL serves REST + MCP (Streamable HTTP). No assets, no templates, no keys needed.
 
-## Control Plane Endpoints (Cloudflare Worker)
-- GET  /llms.txt        Returns this manual
-- POST /mcp             MCP Streamable HTTP JSON-RPC (`initialize`, `tools/list`, `tools/call`)
-- POST /render          REST submission -> `202 { jobId, statusUrl }`
-- GET  /status/:jobId   Poll job state from KV until `state === "done"`
-- GET  /health          Health check
+Single Endpoint URL: https://renderkit.neuronbeyond.workers.dev
+MCP URL (remote, no auth): https://renderkit.neuronbeyond.workers.dev/mcp
+Studio UI: https://renderkit.neuronbeyond.workers.dev/
+Gallery: https://fafa433224.github.io/renderkit/
+GitHub Repository: https://github.com/fafa433224/renderkit
+Quickstart (5 lines):
+  curl -X POST https://renderkit.neuronbeyond.workers.dev/render -H "Content-Type: application/json" -d '{"scene":"kinetic-type","text":{"lines":["HELLO WORLD","rendered from code"]},"duration":6,"audio":{"music":"corporate"},"captions":true,"aspect":"16:9"}'
+  → 202 {"id":"job_…","state":"queued","statusUrl":"https://renderkit.neuronbeyond.workers.dev/status/job_…"}
+  curl https://renderkit.neuronbeyond.workers.dev/status/job_…            # poll until state == "done" → result.videoUrl
+  curl "https://renderkit.neuronbeyond.workers.dev/render?wait=50" -d '<same spec>' -H "Content-Type: application/json"   # or long-poll one call
 
-## InstaBox Free Tier Guardrails
-- Concurrency: 1 machine at a time (`429` if busy)
-- Hardware: 4 vCPU / 8 GiB RAM / 20 GiB `/data` disk / NO GPU (`"gpu": true` returns `402`)
-- Defaults: 1280x720 (or 720x1280), 30 fps, 5s duration
-- Timeouts: 10-minute anti-idle keepalive `exec`; 25-minute hard job timeout
-- Storage: Zero persistent storage on InstaBox; MP4 streams directly to GitHub Releases (`videos-v1`), then machine is deleted.
+## Endpoints (REST)
+- GET  /health                 service status, queue, limits, links
+- GET  /llms.txt                this manual (plain text)
+- GET  /llms-full.txt           this manual + full SFX catalog detail
+- GET  /openapi.json            OpenAPI 3.1 description
+- POST /estimate                validate a spec without submitting → { valid, warnings, estimate }
+- POST /render[?wait=0..55]     submit a render → 202 job (wait: long-poll up to N s)
+- POST /api/films[?wait]        submit a multi-chapter film (see FILMS) → film record
+- GET  /status/{jobId}[?wait]   job state + progress + result
+- GET  /jobs/{jobId}            same as /status (alias)    DELETE /jobs/{jobId} cancel   POST /jobs/{jobId}/retry
+- GET  /films/{filmId}          film state + chapters + result
+- GET  /api/jobs?limit=20[&state=done]   recent jobs
+- GET  /api/gallery             published videos + films (manifests)
+- GET  /api/capabilities        live catalogs: scenes, sfx, music styles, voices, fonts, limits, queue
+- POST /mcp  GET /mcp  DELETE /mcp   MCP Streamable HTTP (JSON-RPC 2.0)
+All errors: { "error": { "code", "message", "field?", "hint?" } } with 4xx/5xx status.
 
-## Deterministic Virtual Clock & Shared Timeline
-Every scene runs inside Headless Chrome with:
-- `window.__RK__ = { width, height, fps, duration, aspect, seed, frame, time, safeZone }`
-- `window.__SEEK__(frame)` seeks Web Animations API and calls `window.renderFrame(time, frame, __RK__)`
-- `window.__EVENTS__` provides exact audio transient timestamps for audio-reactive visuals
-- `window.__CUTS__` provides expanded `rhythm.cutTimes` / `accelerando` / `beatLock` cuts
-- `window.__SEED__` provides a deterministic 32-bit job seed
+## MCP (any agent: Claude, Cursor, Codex, Gemini, VS Code, Windsurf, or raw JSON-RPC)
+Connect (remote HTTP, no OAuth): https://renderkit.neuronbeyond.workers.dev/mcp
+  claude mcp add --transport http renderkit https://renderkit.neuronbeyond.workers.dev/mcp
+  JSON: {"mcpServers":{"renderkit":{"type":"http","url":"https://renderkit.neuronbeyond.workers.dev/mcp"}}}
+Protocol: initialize → tools/list → tools/call. POST /mcp with Accept: application/json, text/event-stream.
+A session id (Mcp-Session-Id) is returned on initialize (optional); GET /mcp streams progress (SSE) for jobs submitted in the session.
+Tools:
+- render_video      one clip (≤ 120 s). Args = render spec (below) + wait (0..55 s long-poll)
+- render_film        multi-chapter film from segments (render specs or existing clips) + transitions + auto stitch
+- render_audio       audio only (mp3/wav): music + SFX (+ voiceover)
+- get_job            { ids: [jobId…] } → state/progress/result/logs
+- wait_for_job       { ids, maxSeconds ≤ 55 } → long-poll until terminal or timeout
+- cancel_job         { id }
+- retry_job          { id } (failed/timeout only)
+- list_jobs          { limit?, state? }
+- list_gallery       { type?: videos|films|all, limit? }
+- get_capabilities   live runtime info: scenes, sfx, music styles, voices, limits, queue, throughput
+- get_manual         { section?: start|spec|scenes|audio|voice|captions|post|films|api|rules|sfx|all }
+- estimate_render    { spec } → machine-minutes + max duration at these settings
+Tool results: content[0].text is JSON; structuredContent has the same object.
 
-## Viral-Ready Contract (Computed, Not Templated)
-- Frame 0 must be visually complete (never blank)
-- Audio must include a transient at `t=0`
-- One concise `concept` per video, <= 4 visual beats
-- SuperCollider NRT master chain: `Median -> LeakDC -> Resample -> level-weighted tanh -> JPverb -> Compander -> Limiter(0.96, 0.01) -> LeakDC`
+## RENDER SPEC (validated server-side; unknown fields are ignored)
+{
+  "scene": "kinetic-type",                 // preset id (SCENES), "glsl" (+shader) or "custom" (+html/css/js)
+  "sceneParams": { "...preset params & common params..." },
+  "shader": "#version 300 es\nprecision highp float; ... out vec4 fragColor;",
+  "html": "<canvas id=c width=1280 height=720></canvas>", "css": "", "js": "function renderFrame(t, frame, rk){...}",
+  "text": { "lines": ["HEADLINE", "second line"], "headline": "", "subline": "" },   // required for kinetic-type / typography-card
+  "aspect": "16:9",                        // 16:9 | 9:16 | 1:1 | 4:5 | 21:9
+  "width": 1280, "height": 720,            // optional (even numbers, 320..1920); defaults per aspect
+  "fps": 30,                               // 24 | 25 | 30 | 50 | 60
+  "duration": 8,                           // 0.5..120 s per clip
+  "quality": "standard",                   // draft (jpeg, crf 24) | standard (png, crf 17) | high (2x supersampled, crf 16)
+  "output": "mp4",                         // mp4 | mp3 | wav (audio only)
+  "audio": {
+    "bpm": 120,                            // used by non-music sfx timing helpers
+    "music": "synthwave",                  // style id OR object: { style, bpm, key: "A"|"C#"|"Eb", mode, progression: ["i","VI","III","VII"] | ["Am","F","C"] | 4 (auto chords), barsPerChord, swing, humanize, intensity (0..1), seed, transpose, drums: { kick, snare, hat, perc } (named patterns or 16-step "x---x---x---x---"), instruments: { bass, pad, lead, arp, choir, stab }, mix: { drums, bass, pad, lead, arp, choir }, reverb (0..1), fx, vinyl, hatRolls, sections: [{ at: seconds, intensity }] }
+    "sfx": [ { "type": "impact", "time": 0, "amp": 0.9, "freq": 55, "dur": 0.9, "pan": 0 } ],   // catalog below
+    "mix": { "music": 1, "sfx": 1, "voice": 1, "duck": 0.55 },
+    "master": { "lufs": -14, "truePeak": -1 }, "mute": false, "auto": true   // auto = automatic t=0 hook + whooshes into cuts
+  },
+  "voiceover": { "text": "One or more sentences…", "voice": "af_heart", "speed": 1, "leadIn": 0.12, "gap": 0.25 }
+              // or timed: { "segments": [ { "time": 1.2, "text": "…", "voice": "am_michael" } ] }
+  "captions": true,                        // true|false|"auto" or { enabled, style: auto|boxed|karaoke|minimal|caption|lower-third, position: bottom|top|center, scale, align, maxChars }
+  "post": { "bloom": 0, "vignette": 0.25, "grain": 0.08, "chroma": 0, "contrast": 1.03, "saturation": 1.02, "temperature": 0, "sharpen": 0, "letterbox": 0, "fadeIn": 0, "fadeOut": 0.8, "fadeColor": "#000000" },
+  "rhythm": { "cutTimes": [1.8, 3.6], "accelerando": { "start": 1.8, "end": 4.5, "from": 0.8, "to": 0.2 }, "beatLock": true },  // for audio-reactive scenes
+  "transition": { "in": { "type": "fade", "duration": 0.3 }, "out": { "type": "fade", "duration": 0.5 } },
+  "watermark": { "text": "@you", "position": "br", "opacity": 0.6 },
+  "seed": 1234,                            // deterministic variation (default: job-derived)
+  "title": "Display title", "concept": "One sentence.", "tags": ["tutorial"]
+}
+Title ≤ 120 chars; concept ≤ 300; html ≤ 200 KB, js ≤ 128 KB, css ≤ 64 KB, shader ≤ 48 KB; body ≤ 384 KB.
+
+## SCENES (presets; params go in sceneParams)
+- neon-wireframe (cost x1.6, text: optional): 3D wireframe sculptures (torus knot, icosphere, Möbius strip, helix, gyroid mesh…) rotating in depth fog with additive neon glow.
+    params: shape=torus-knot (torus-knot | icosphere | mobius | helix | gyroid | grid | wave-surface | lissajous | super); density=1 (Segment detail level); fog=0.6; trails=0 (Motion trail persistence)
+- particle-field (cost x1.2, text: optional): Thousands of glowing particles advected through a curl-noise flow field; audio events trigger bursts.
+    params: count=1400; size=2.2; curl=1 (Flow field strength); trailFade=0.22; sprite=glow (glow | dot | spark | ring); burst=1 (Explosion strength on hits)
+- kinetic-type (cost x0.6, text: required): Full-bleed kinetic typography: words slam, roll, wipe and mask in sync with cuts and beats.
+    params: motion=slam (slam | roll | wipe | mask | stack | zoom); font=Bricolage Grotesque (Bricolage Grotesque | Plus Jakarta Sans | JetBrains Mono); weight=800; case=upper (upper | title | lower | none); align=center (center | left | right); accent=index (index | last | first | none | all | odd — which words get the accent colour); cadence=1 (Words per second multiplier); outline=0 (Outline-only text amount); stretch=0 (Vertical squash/stretch on impact)
+- typography-card (cost x0.5, text: required): Editorial typography layouts: headline, subline and numbered lines with elegant reveals — titles, quotes, chapters, lists.
+    params: layout=editorial (editorial | quote | chapter | numbered | split | minimal); font=Plus Jakarta Sans; reveal=mask (mask | fade | slide | blur | line); rule=1 (Decorative rule lines); number=null (Chapter number to display)
+- liquid-blobs (cost x1.1, text: optional): Organic colour blobs blending like liquid ink, soft focus and grain.
+    params: count=7; softness=0.75; warp=0.5 (Organic wobble); blend=screen (screen | lighter | multiply | overlay)
+- geo-grid (cost x1, text: optional): Animated geometric tiling: Truchet arcs, hexagons, dot matrix, mosaic, triangles and stripes reacting to the beat.
+    params: pattern=truchet (truchet | hex | dots | mosaic | triangles | stripes | weave | circuit); scale=1; wave=0.5 (Travelling wave strength)
+- waveform (cost x0.8, text: optional): Audio waveform and spectrum visualiser driven by the actual rendered mix (bass/mid/high energy per frame).
+    params: style=bars (bars | line | mirror | dots | mirrored-line | fill); smooth=0.6; history=96 (Scrolled history (line modes))
+- spectrum-ring (cost x0.9, text: optional): Radial spectrum ring: frequency bands arranged in a circle around a centre title.
+    params: bands=96; radius=0.32; mirror=true
+- starfield (cost x0.7, text: optional): Hyperspace starfield with a soft nebula backdrop; warp speed follows the audio energy.
+    params: density=700; warp=1; nebula=0.7
+- sunset-drive (cost x1, text: optional): Synthwave horizon: striped sun, ridge mountains and a perspective grid road scrolling to the beat.
+    params: sun=0.35 (Sun vertical position (0..1)); grid=1; stripes=0.5
+- topography (cost x1.3, text: optional): Line landscapes: layered ridge lines and flowing contour fields from 3D value noise.
+    params: lines=48; amplitude=1; mode=ridge (ridge | contour | dots | wire)
+- orbitals (cost x0.7, text: optional): Stylised orbital system: glowing bodies on elliptical orbits with trails around a central star.
+    params: bodies=6; eccentric=0.35; tilt=0.5
+- data-story (cost x0.5, text: optional): Animated data storytelling: bar races, line charts, donut gauges and count-up statistics with labels.
+    params: data=undefined (bars:[{label,value}] | line:[{label,value}] | donut:[{label,value}] | stat:{value,label,pr); mode=bars (bars | line | donut | stat | combo); labels=true; animate=grow (grow | rise | sweep | count)
+- ink-smoke (cost x0.9, text: optional): Ink in water: domain-warped noise rendered soft and dreamy, drifting slowly.
+    params: density=0.55; contrast=0.5; flow=0.6
+- bokeh (cost x0.9, text: optional): Dreamy floating bokeh lights with dust motes on a soft gradient.
+    params: count=90; size=1; depth=0.6
+- matrix-rain (cost x0.8, text: optional): Glyph rain on a dark terminal backdrop; characters come from text.lines or a default set.
+    params: glyphs=null (Characters to rain (defaults to katakana + digits)); columns=70; rate=1
+- paper-cutout (cost x0.6, text: optional): Layered paper-cut landscape with soft shadows, parallax and a sun or moon.
+    params: layers=7; drift=1; celestial=sun (sun | moon | none)
+- radial-tunnel (cost x0.7, text: optional): Rushing concentric tunnel with rays and rings, pulsing to the kick.
+    params: shape=0 (0 = circle, 3..10 = polygon sides); rings=24; rays=18
+- ascii-field (cost x0.7, text: optional): ASCII art of a flowing noise field — retro terminal aesthetic.
+    params: charset= .:-=+*#%@; cell=12; invert=false
+- circuit-flow (cost x0.9, text: optional): Circuit-board traces with travelling data pulses and glowing nodes.
+    params: spacing=72; pulses=60; split=0.4
+- glsl (cost x8, WebGL/SwiftShader: slow): Your own GLSL fragment shader (pass `shader` or legacy `visual.scene`). Uniforms: u_time, u_resolution, u_energy, u_beat, u_cut, u_seed, u_bass, u_mid, u_high, u_progress.
+Common sceneParams: palette=ember (Palette name: ember, neon, ocean, aurora, sunset, mono, candy, forest,); bg=null (Background colour (hex). Defaults to the palette's background.); speed=1 (Animation speed multiplier.); intensity=1 (How strongly audio events (kicks, hits) push the visuals.); hueShift=0 (Rotate the palette hue (degrees).); glow=1 (Bloom-like glow strength.); zoom=1 (Zoom around the centre.); kaleido=1 (Mirror symmetry sectors (1 = off, 2..12).)
+Palettes: ember, neon, ocean, aurora, sunset, mono, candy, forest, ice, gold, blood, synth, pastel, cyber, earth, noir, royal. Fonts: Bricolage Grotesque (display), Plus Jakarta Sans, JetBrains Mono.
+
+### Custom scene contract (html/css/js) and GLSL
+Deterministic virtual clock — your code never reads Date.now()/rAF for animation.
+- window.__RK__ = { width, height, fps, duration, aspect, seed, frame, time, palette, hasVoiceover, cuts, events }
+- window.__SEEK__(frame) is called once per frame: it seeks Web Animations API and awaits window.renderFrame(time, frame, rk) if defined. Draw everything from (time, frame) only.
+- Audio-reactive helpers: RK.energy(time) (decaying sum of nearby sfx/kick events, ~0..1.5), RK.beat(time) (0..1 beat phase from bpm), RK.pulse(time, decay), RK.cutIndex(time), RK.sinceCut(time), RK.audio(frame) -> { rms, bass, mid, high } (real energy of the final mix, 0..1), RK.events = audio events [{time, type, amp}].
+- RK kit (window.RK): seeded RNG (RK.rng(i) → mulberry32), noise (RK.noise2/3, RK.fbm), easing (RK.ease.*), colour helpers (RK.mix, RK.rgba), palette (RK.palette → {bg, ink, primary, secondary, accent, colors[]} in hex + RK.pal(i)), sprites (RK.glowSprite(color,size)), draw helpers (RK.roundRect, RK.text with tracking, RK.wrapText), math (RK.lerp, RK.clamp, RK.TAU), envelopes (RK.env(t, keyframes)).
+- Canvas is default: a full-size <canvas id="rk-canvas"> exists; call RK.ctx() to get its 2d context (RK.gl() for WebGL2 on it).
+- Frame 0 must be visually complete (no blank/fade-in from black); use post.fadeIn for fades.
+- Scenes load no network resources; fonts via @font-face already defined: 'Bricolage Grotesque', 'Plus Jakarta Sans', 'JetBrains Mono' (weights are variable).
+GLSL (scene "glsl"): pass "shader" with the fragment shader body. Three conventions all work: (a) a #version 300 es fragment shader (the #version line must be the very first line; declare your own 'out vec4' or use the injected 'fragColor'), (b) a WebGL1-style body writing to gl_FragColor, (c) a Shadertoy-style void mainImage(out vec4, in vec2) function. Uniforms: u_time (seconds), u_resolution (vec2), u_energy (0..1.5 event energy), u_beat (0..1 beat phase), u_cut (cut index), u_seed, u_bass/u_mid/u_high (0..1 mix bands), u_progress (0..1). Keep loops short (SwiftShader CPU): heavy raymarching is slow — cost x8.
+
+## AUDIO
+Procedural music engine (audio.music) composes drums, bass, pads, arps, leads, risers and impacts from the style + progression, with section dynamics (audio.music.sections or video.rhythm sections). Rendered offline by SuperCollider, mastered to -14 LUFS / -1 dBTP (audio.master), music ducked under voice (audio.mix.duck).
+SFX events (audio.sfx): { type, time, dur, freq, amp, pan, ...extras }. Automatic sound design (audio.auto, default true): a t=0 impact + riser when a clip has no audio at all, and a whoosh into every cut (rhythm.cutTimes) that no explicit SFX covers. Set "audio": { "auto": false } to disable.
+Music styles:
+- cinematic (bpm 100, minor, kick:half_time snare:march hat:sparse, prog i VI III VII): Epic orchestral-hybrid: string pads, choir, braams on section changes, big taiko-ish drums, soaring supersaw lead.
+- trailer (bpm 92, phrygian, kick:half_time snare:half_time hat:eighths, prog i bII i VII): Movie-trailer action: braams, impacts and risers into big half-time drums, dissonant low strings.
+- ambient (bpm 68, lydian, kick:none snare:none hat:none, prog Imaj7 ii7 IV V): Warm evolving pads, glassy plucks and long reverb. No drums.
+- meditation (bpm 56, major, kick:none snare:none hat:none, prog I IV I V): Slow swells, bowl-like tones and glass bells. Almost weightless.
+- documentary (bpm 94, major, kick:sparse snare:none hat:eighths, prog I vi IV V): Curious, hopeful: piano lead over soft pads with light percussion and bass.
+- corporate (bpm 118, major, kick:four_on_floor snare:backbeat hat:offbeat, prog I V vi IV): Bright, optimistic and modern: plucks, claps, synth bass and a catchy lead.
+- explainer (bpm 104, major, kick:boom_bap snare:rim hat:eighths, prog I vi ii V): Light and clear: marimba/pluck arps, gentle kick, soft pad. Ideal for tutorials.
+- lofi (bpm 82, dorian, kick:boom_bap snare:backbeat hat:eighths, prog i7 IV7 i7 VII): Chillhop: dusty e-piano chords, boom-bap drums, vinyl crackle, mellow bass.
+- synthwave (bpm 104, minor, kick:four_on_floor snare:backbeat hat:eighths, prog i VI III VII): 80s neon: supersaw leads, detuned pads, arpeggios and gated drums.
+- techno (bpm 128, phrygian, kick:four_on_floor snare:backbeat hat:sixteenths, prog i i bVI bVII): Four-on-the-floor: rolling acid bass, sixteenth hats, dark stab chords.
+- house (bpm 122, minor, kick:house snare:backbeat hat:offbeat, prog i7 iv7 VI VII): Deep house: offbeat bass, chord plucks, shakers and soft claps.
+- dnb (bpm 172, minor, kick:dnb snare:breaks hat:sixteenths, prog i VI III VII): Liquid drum & bass: rolling breakbeats, reese bass and airy pads.
+- trap (bpm 140, phrygian, kick:trap snare:half_time hat:sixteenths, prog i VI i VII): Dark trap: 808 slides, sparse halftime snares with rolls, plucks and bells.
+- dark_tension (bpm 84, phrygian, kick:sparse snare:none hat:none, prog i bII VII i): Thriller underscore: low drone, pulse, dissonant strings and hard hits.
+- chiptune (bpm 138, major, kick:four_on_floor snare:backbeat hat:sixteenths, prog I vi IV V): Playful 8/16-bit energy: square arps, bleepy lead and tight drums.
+Modes: major, minor, dorian, phrygian, lydian, mixolydian, pentatonic_minor, pentatonic_major, blues. Drum patterns: kick: four_on_floor|house|boom_bap|half_time|trap|breakbeat|dnb|sparse|march|none; snare: backbeat|half_time|trap|breaks|rim|march|none; hat: eighths|sixteenths|accents|offbeat|sparse|none; perc: shaker|none. Instruments: bass none|auto|sub|reese|acid|pluck; pad none|auto|warm|shimmer|strings|choir|epiano|organ; lead none|auto|pluck|bell|supersaw|piano|marimba|epiano|glass|flute|organ|strings.
+SFX catalog (89 types):
+- Impacts & drums: impact, boom, sub_drop, hit, kick, kick_808, snare, clap, rim, hat, hat_open, shaker, perc, tom, crash, stomp, punch, heartbeat
+- Whooshes, risers & sweeps: whoosh, swish, riser_noise, downlifter, reverse_cymbal, zoom_in, zoom_out, riser, warp
+- UI clicks, foley & everyday objects: ui_blip, ui_click, ui_pop, ui_switch, ui_confirm, notification, ui_error, beep, typing, key_tick, camera_shutter, coin, pop, bubble, water_drop, snap, paper, cash, ratchet, servo, scanner_beep
+- Sci-fi & technology: laser, zap, drone, pulse, beacon, hyperspace, forcefield, power_down, power_up, glitch
+- Nature & weather: wind, rain, waves, thunder, fire, birds, stream, leaves
+- Ambience & textures: vinyl, static, hum, room_tone, crowd, traffic
+- Musical instruments & synths: bass_note, reese, acid, pluck, bell, fm_epiano, piano, marimba, organ, strings, choir, glass, gong, supersaw, pad, shimmer, flute
+(Per-type defaults and extras: get_manual section "sfx" or /llms-full.txt.)
+
+## VOICEOVER + CAPTIONS
+Voices (Kokoro-82M): af_heart, af_bella, af_nicole, af_sarah, af_sky, am_adam, am_michael, am_patrick, bf_emma, bf_isabella, bm_george, bm_lewis. speed 0.6..1.5 (applied without pitch shift).
+Speech is chunked into caption-sized phrases; each phrase is synthesized separately and placed on the timeline, so captions are frame-accurate (returned in job.result.captions [{text,start,end}]).
+Rule of thumb: speech takes ~14 chars/second; keep voiceover text ≤ duration × 14 chars (validator warns).
+Captions styles: auto, boxed, karaoke, minimal, caption, lower-third ("auto" = boxed for 9:16, minimal for 16:9). Captions render above the scene layer (crisp DOM text) and never cover frame 0.
+
+## POST / LOOK (ffmpeg, applied after capture)
+bloom (screen-blended blurred highlights), vignette, grain, chroma (chromatic aberration px), contrast, saturation, temperature, sharpen (CAS), letterbox (cinematic bars, fraction of height ≤ 0.2), fadeIn/fadeOut seconds + fadeColor. Defaults: vignette 0.25, grain 0.08, contrast 1.03, saturation 1.02.
+
+## FILMS (render_film / POST /api/films)
+{
+  "title": "The Story", "concept": "…", "tags": ["series"],
+  "transition": { "type": "fade", "duration": 0.5 },      // fade | dip | cut; applied between segments
+  "defaults": { "aspect": "16:9", "quality": "standard" },  // merged into every render segment
+  "segments": [
+    { "name": "Intro", "scene": "kinetic-type", "text": {"lines": ["THE STORY"]}, "duration": 10, "audio": { "music": "cinematic" } },
+    { "name": "Chapter 1", "scene": "starfield", "duration": 45, "voiceover": { "text": "…" }, "captions": true },
+    { "jobId": "job_abc123" },                              // reuse a finished clip
+    { "videoUrl": "https://github.com/…/x.mp4" }            // or a clip hosted on GitHub / github.io / workers.dev
+  ]
+}
+Chapters render one by one (each a normal job), then a stitch job joins them with the transition (video + audio crossfade). Limits: ≤ 24 segments, total ≤ 1200 s. film.chapters[].start/end give the timeline (for the gallery player). Long videos must be films (clips are capped at 120 s / 45 machine-minutes).
+
+## RENDER FARM & BUDGET (InstaBox free tier)
+- One machine at a time (4 vCPU, 8 GiB, no GPU); jobs queue FIFO (depth 12 per submit; films get +12).
+- Each job: estimated machine-minutes must be ≤ MAX_JOB_MINUTES (default 45) or the request is rejected with 422 render_budget_exceeded + maxDurationSeconds.
+- Daily budget: DAILY_MACHINE_MINUTES (default 150) and per-client limits (JOBS_PER_HOUR_PER_IP 10, JOBS_PER_DAY_PER_IP 40) protect the free tier. Headers: 429 rate_limited, 503 daily_budget_reached / queue_full.
+- GPU requests → 402 gpu_unavailable.
+- Throughput rule of thumb (4 vCPU, quality standard, 1280x720, 30 fps): cheap scenes ≈ 25–35 ms/frame → ~10–12 fps capture → 1 s of video ≈ 2.5–3 s of machine time; heavy scenes (WebGL/GLSL, 2x supersampling) several times more. Use estimate_render before long jobs.
+- A job's stats (job.stats.msPerFrame, captureMs, audioMs, voiceMs, encodeMs) are reported back so agents can calibrate.
+
+## RULES (production contract)
+1. One idea per clip; ≤ 6 cuts in 10 s unless the concept needs more (rhythm.cutTimes / accelerando).
+2. Frame 0 is complete; audio has a transient at t=0.
+3. Keep text inside safe zones (9:16: top 9% / bottom 18% reserved for captions and platform UI).
+4. Words ≤ 42 chars per caption; narrate ≤ 14 chars per second.
+5. Do not request gpu=true, do not send raw SuperCollider (audio.scd is rejected), scenes must not fetch network resources.
+6. For anything longer than ~2 minutes or heavier than the budget: use render_film with chapters.
+7. Poll with wait (long-poll) rather than tight loops; jobs also progress without polling.
+8. Raw JavaScript must be self-contained and must not use Math.random(), Date.now() or requestAnimationFrame for visuals.

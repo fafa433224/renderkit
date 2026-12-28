@@ -262,7 +262,7 @@ function resolveTransition(raw, duration) {
   const one = (v, path, defType) => {
     const maxDur = Math.max(0.05, Number((duration / 2).toFixed(3)));
     if (v === undefined || v === null) return { type: defType, duration: 0 };
-    if (typeof v === "string") return { type: enumField(v, ["cut", "fade", "dip"], path, defType), duration: 0 };
+    if (typeof v === "string") return { type: enumField(v, ["cut", "fade", "dip"], path, defType), duration: v === "cut" ? 0 : 0.5 };
     if (isPlainObject(v)) {
       const type = enumField(v.type, ["cut", "fade", "dip"], `${path}.type`, defType);
       let d = optNum(v.duration, 0.05, maxDur, `${path}.duration`, 0.5);
@@ -332,9 +332,11 @@ function resolveSfx(raw, duration, warnings) {
 
 function noteToSemitone(note) {
   const base = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
-  const m = /^([A-G])(#|b)?$/.exec(note.toUpperCase());
+  const n = String(note).trim();
+  const m = /^([A-G])(#|b|B)?$/.exec(n[0].toUpperCase() + n.slice(1)); // "Eb"/"eb" keep the flat sign
   if (!m) return null;
-  return (base[m[1]] + (m[2] === "#" ? 1 : m[2] === "b" ? -1 : 0) + 12) % 12;
+  const flat = m[2] === "b" || m[2] === "B";
+  return (base[m[1]] + (m[2] === "#" ? 1 : flat ? -1 : 0) + 12) % 12;
 }
 
 function resolveMusic(audio, duration) {
@@ -378,7 +380,7 @@ function resolveMusic(audio, duration) {
     const semi = noteToSemitone(k);
     if (semi === null) bad(400, "invalid_field", `Field "audio.music.key" must be a note like "A", "C#", "Eb" (got ${JSON.stringify(over.key)}).`, { field: "audio.music.key" });
     out.key = semi;
-    out.keyName = k.length === 2 && k[1] === "b" ? k[0].toUpperCase() + "b" : k[0].toUpperCase() + (k[1] === "#" ? "#" : "");
+    out.keyName = k[0].toUpperCase() + (k[1] === "#" ? "#" : k[1] ? "b" : "");
   }
   if (over.mode !== undefined) out.mode = enumField(over.mode, Object.keys(MODES), "audio.music.mode", s.mode);
   if (over.barsPerChord !== undefined) out.barsPerChord = intField(over.barsPerChord, 1, 8, "audio.music.barsPerChord");
@@ -515,7 +517,7 @@ export function estimateRender(spec, lim = {}, calibratedK = null) {
   const K = Number.isFinite(calibratedK) && calibratedK > 0 ? calibratedK : 2.7e-5;
   const audioOnly = spec.scene.id === "audio";
   const pixels = audioOnly ? 0 : spec.width * spec.height * spec.quality.supersample * spec.quality.supersample;
-  const cost = spec.scene.id === "glsl" ? 8 : spec.scene.id === "custom" ? 1.4 : SCENES[spec.scene.id]?.cost || 1;
+  const cost = spec.scene.id === "glsl" ? SCENES.glsl.cost : spec.scene.id === "custom" ? 1.4 : SCENES[spec.scene.id]?.cost || 1;
   const frames = audioOnly ? 0 : Math.max(1, Math.round(spec.fps * spec.duration));
   const captureOverhead = spec.quality.capture === "jpeg" ? 8 : 11;
   const msPerFrame = captureOverhead + pixels * K * cost; // K ≈ 2.7e-5 ms per pixel (≈ 25 ms per 720p frame, cost 1)

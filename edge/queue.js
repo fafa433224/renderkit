@@ -166,20 +166,20 @@ export class RenderKitQueue {
   }
 
   getJob(id) {
-    const row = this.sql.exec("SELECT json FROM jobs WHERE id = ?", id).one();
-    return row ? JSON.parse(row.json) : null;
+    const rows = this.sql.exec("SELECT json FROM jobs WHERE id = ?", id).toArray();
+    return rows.length ? JSON.parse(rows[0].json) : null;
   }
   putJob(job) {
     job.updatedAt = nowIso();
     this.sql.exec("INSERT INTO jobs (id, created, state, json) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET state = excluded.state, json = excluded.json", job.id, Date.parse(job.createdAt) || Date.now(), job.state, JSON.stringify(job));
   }
   getSpec(id) {
-    const row = this.sql.exec("SELECT json FROM specs WHERE id = ?", id).one();
-    return row ? JSON.parse(row.json) : null;
+    const rows = this.sql.exec("SELECT json FROM specs WHERE id = ?", id).toArray();
+    return rows.length ? JSON.parse(rows[0].json) : null;
   }
   getFilm(id) {
-    const row = this.sql.exec("SELECT json FROM films WHERE id = ?", id).one();
-    return row ? JSON.parse(row.json) : null;
+    const rows = this.sql.exec("SELECT json FROM films WHERE id = ?", id).toArray();
+    return rows.length ? JSON.parse(rows[0].json) : null;
   }
   putFilm(film) {
     film.updatedAt = nowIso();
@@ -400,14 +400,13 @@ export class RenderKitQueue {
   listJobs({ limit = 20, state } = {}) {
     const n = Math.min(100, Math.max(1, Number(limit) || 20));
     const rows = state
-      ? this.sql.exec("SELECT json FROM jobs WHERE state = ? ORDER BY created DESC LIMIT ?", state, n).all()
-      : this.sql.exec("SELECT json FROM jobs ORDER BY created DESC LIMIT ?", n).all();
-    const queue = this.sql;
+      ? this.sql.exec("SELECT json FROM jobs WHERE state = ? ORDER BY created DESC LIMIT ?", state, n).toArray()
+      : this.sql.exec("SELECT json FROM jobs ORDER BY created DESC LIMIT ?", n).toArray();
     return { jobs: rows.map((r) => publicJob(JSON.parse(r.json))) };
   }
 
   listFilms({ limit = 50 } = {}) {
-    const rows = this.sql.exec("SELECT json FROM films ORDER BY created DESC LIMIT ?", Math.min(200, limit)).all();
+    const rows = this.sql.exec("SELECT json FROM films ORDER BY created DESC LIMIT ?", Math.min(200, limit)).toArray();
     return { films: rows.map((r) => publicFilm(JSON.parse(r.json))) };
   }
 
@@ -627,7 +626,7 @@ export class RenderKitQueue {
           `tar -xzf /data/renderkit/rk-runtime.tgz -C "$RK"`,
           `cd "$RK"`,
           `rm -f node_modules; if [ -d /data/renderkit/worker/node_modules ]; then ln -s /data/renderkit/worker/node_modules node_modules; fi`,
-          `node -e "import('playwright').then(()=>process.exit(0)).catch(()=>process.exit(1))" || npm install --omit=dev --no-audit --no-fund --loglevel=error`,
+          `node -e "import('playwright').then(()=>import('kokoro-js')).then(()=>process.exit(0)).catch(()=>process.exit(1))" || npm install --omit=dev --no-audit --no-fund --loglevel=error`,
         ].join(" && "),
         { timeoutSeconds: 600, cwd: "/data" }
       );
@@ -948,10 +947,10 @@ export class RenderKitQueue {
         const fade = i > 0 && film.transition.type !== "cut" ? film.transition.duration : 0;
         const start = Math.max(0, t - fade);
         t = start + (c.duration || 0);
-        return { ...c, start: Math.round(start * 100) / 1000, end: Math.round(t * 1000) / 1000 };
+        return { ...c, start: Math.round(start * 100) / 100, end: Math.round(t * 1000) / 1000 }; // FIX: /100 not /1000
       });
       film.duration = Math.round(t * 100) / 100;
-      const fps = film.segments.find((s) => s.kind === "render")?.fps || null;
+      const fps = film.segments.find((s) => s.kind === "render")?.spec?.fps || null;
       const stitchSpec = {
         title: film.title, transition: film.transition, segments, aspect: film.aspect,
         fps: fps || null,

@@ -61,8 +61,8 @@ let lastProgress = null;
 export function progress(stage, info = {}) {
   const now = Date.now();
   const p = { stage, at: now, ...info };
+  if (stage === lastProgress?.stage && now - lastProgressWrite < 400) return; // throttle same-stage updates only
   lastProgress = p;
-  if (now - lastProgressWrite < 400 && stage === lastProgress?.stage) return;
   lastProgressWrite = now;
   try {
     fs.writeFileSync(path.join(JOB_DIR, "progress.json"), JSON.stringify(p));

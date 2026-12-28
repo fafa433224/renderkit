@@ -74,7 +74,7 @@ export function createGitHub(env) {
     },
     async ensureRelease(tag, name, body) {
       return withRetry(async () => {
-        const existing = await req("GET", `/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`);
+        const existing = await req("GET", `/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
         if (existing && existing.id) return existing;
         return req("POST", `/repos/${repo}/releases`, {
           body: { tag_name: tag, name: name || `RenderKit ${tag}`, body: body || "Rendered videos published by RenderKit (https://github.com/fafa433224/renderkit).", draft: false, prerelease: false },
@@ -99,11 +99,13 @@ export function createGitHub(env) {
         const existing = (await this.listAssets(release)).find((a) => a.name === name);
         if (existing) await req("DELETE", `/repos/${repo}/releases/assets/${existing.id}`);
         const uploadBase = String(release.upload_url).replace(/\{.*$/, "");
-        const headers = { ...headers(), "Content-Type": contentType, "User-Agent": "RenderKit-v2-Worker" };
-        if (contentLength) headers["Content-Length"] = String(contentLength);
+        const hdrs = { ...headers(), "Content-Type": contentType, "User-Agent": "RenderKit-v2-Worker" };
+        if (contentLength) hdrs["Content-Length"] = String(contentLength);
         let res;
         try {
-          res = await fetch(`${uploadBase}?name=${encodeURIComponent(name)}`, { method: "POST", headers, body: bytes });
+          // streaming bodies need duplex in Node (tests) — workerd accepts the same flag
+          const streaming = typeof ReadableStream !== "undefined" && bytes instanceof ReadableStream;
+          res = await fetch(`${uploadBase}?name=${encodeURIComponent(name)}`, { method: "POST", headers: hdrs, body: bytes, ...(streaming ? { duplex: "half" } : {}) });
         } catch (err) {
           throw new GitHubError(503, `GitHub asset upload failed: ${err?.message || err}`);
         }

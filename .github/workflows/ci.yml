@@ -1,0 +1,44 @@
+# RenderKit v2 — CI: lint, runtime bundle, unit tests.
+# Runs on every push and pull request. Node 24 (same major as the deployed toolchain).
+#
+# Notes:
+#   - edge/runtime-bundle.js is generated (and gitignored), so the bundle is BUILT before --check.
+#   - `node --test <dir>/` does not expand globs on Node 24; the file patterns are spelled out.
+#   - The E2E suite (test/e2e) needs Chrome, ffmpeg and a render machine emulator; run it locally with
+#     `npm run test:e2e` (see README "Local development").
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Lint + bundle + unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Lint (tsc --noEmit)
+        run: npm run lint
+      - name: Build runtime bundle, then verify it is reproducible
+        run: |
+          node scripts/build_runtime.js
+          node scripts/build_runtime.js --check
+      - name: Unit tests
+        run: node --test "test/unit/*.test.js"

@@ -130,18 +130,18 @@ Palettes: ${PALETTE_IDS.join(", ")}. Fonts: Bricolage Grotesque (display), Plus 
 Deterministic virtual clock — your code never reads Date.now()/rAF for animation.
 - window.__RK__ = { width, height, fps, duration, aspect, seed, frame, time, palette, hasVoiceover, cuts, events }
 - window.__SEEK__(frame) is called once per frame: it seeks Web Animations API and awaits window.renderFrame(time, frame, rk) if defined. Draw everything from (time, frame) only.
-- Audio-reactive helpers: RK.energy(time) (decaying sum of nearby sfx/kick events, ~0..1.5), RK.beat(time) (0..1 beat phase from bpm), RK.pulse(time, decay), RK.cutIndex(time), RK.sinceCut(time), RK.audio[frame] = { rms, bass, mid, high } (real energy of the final mix, only filled for scenes that need it), RK.events = audio events [{time, type, amp}].
+- Audio-reactive helpers: RK.energy(time) (decaying sum of nearby sfx/kick events, ~0..1.5), RK.beat(time) (0..1 beat phase from bpm), RK.pulse(time, decay), RK.cutIndex(time), RK.sinceCut(time), RK.audio(frame) -> { rms, bass, mid, high } (real energy of the final mix, 0..1), RK.events = audio events [{time, type, amp}].
 - RK kit (window.RK): seeded RNG (RK.rng(i) → mulberry32), noise (RK.noise2/3, RK.fbm), easing (RK.ease.*), colour helpers (RK.mix, RK.rgba), palette (RK.palette → {bg, ink, primary, secondary, accent, colors[]} in hex + RK.pal(i)), sprites (RK.glowSprite(color,size)), draw helpers (RK.roundRect, RK.text with tracking, RK.wrapText), math (RK.lerp, RK.clamp, RK.TAU), envelopes (RK.env(t, keyframes)).
 - Canvas is default: a full-size <canvas id="rk-canvas"> exists; call RK.ctx() to get its 2d context (RK.gl() for WebGL2 on it).
 - Frame 0 must be visually complete (no blank/fade-in from black); use post.fadeIn for fades.
 - Scenes load no network resources; fonts via @font-face already defined: 'Bricolage Grotesque', 'Plus Jakarta Sans', 'JetBrains Mono' (weights are variable).
-GLSL (scene "glsl"): WebGL2 fragment shader with uniforms u_time, u_resolution, u_energy, u_beat, u_cut, u_seed, u_bass, u_mid, u_high, u_progress. Keep loops short (SwiftShader CPU): heavy raymarching is slow.
+GLSL (scene "glsl"): pass "shader" with the fragment shader body. Three conventions all work: (a) a #version 300 es fragment shader (the #version line must be the very first line; declare your own 'out vec4' or use the injected 'fragColor'), (b) a WebGL1-style body writing to gl_FragColor, (c) a Shadertoy-style void mainImage(out vec4, in vec2) function. Uniforms: u_time (seconds), u_resolution (vec2), u_energy (0..1.5 event energy), u_beat (0..1 beat phase), u_cut (cut index), u_seed, u_bass/u_mid/u_high (0..1 mix bands), u_progress (0..1). Keep loops short (SwiftShader CPU): heavy raymarching is slow — cost x8.
 
 ## AUDIO
 Procedural music engine (audio.music) composes drums, bass, pads, arps, leads, risers and impacts from the style + progression, with section dynamics (audio.music.sections or video.rhythm sections). Rendered offline by SuperCollider, mastered to -14 LUFS / -1 dBTP (audio.master), music ducked under voice (audio.mix.duck).
 SFX events (audio.sfx): { type, time, dur, freq, amp, pan, ...extras }. Automatic sound design (audio.auto, default true): a t=0 impact + riser when a clip has no audio at all, and a whoosh into every cut (rhythm.cutTimes) that no explicit SFX covers. Set "audio": { "auto": false } to disable.
 Music styles:
-${musicTable}
+${musicTable()}
 Modes: ${Object.keys(MODES).join(", ")}. Drum patterns: ${Object.entries(DRUM_PATTERNS).map(([k, v]) => `${k}: ${Object.keys(v).join("|")}`).join("; ")}. Instruments: bass ${BASS_INSTRUMENTS.join("|")}; pad ${PAD_INSTRUMENTS.join("|")}; lead ${LEAD_INSTRUMENTS.join("|")}.
 SFX catalog (${Object.keys(SFX_CATALOG).length} types):
 ${Object.entries(SFX_GROUPS).map(([g, name]) => {

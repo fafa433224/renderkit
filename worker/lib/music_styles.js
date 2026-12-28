@@ -25,6 +25,7 @@ export const DRUM_PATTERNS = {
     half_time: "--------x-------",
     trap: "----x-------x---",
     breaks: "----x--o----x---",
+    rim: "----x-------x---",
     march: "----x---x---x---",
     none: "----------------",
   },

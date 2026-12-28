@@ -32,7 +32,7 @@ case "$MODE" in
     }
     trap cleanup EXIT
     export RK_JOB_DIR="$JOB_DIR"
-    echo "RenderKit runtime $(node -p "require('./package.json').version" 2>/dev/null) mode=$MODE host=$(hostname) cpus=$(nproc)"
+    echo "RenderKit runtime $(node -p "require('$RK_DIR/package.json').version" 2>/dev/null) mode=$MODE host=$(hostname) cpus=$(nproc)"
     node "$RK_DIR/lib/pipeline.js" "$MODE" "$PAYLOAD"
     ;;
   *)
