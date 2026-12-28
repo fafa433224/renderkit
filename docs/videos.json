@@ -1,5 +1,27 @@
 [
   {
+    "id": "job_754c50019a0d",
+    "title": "The Storm",
+    "concept": "Procedural audiovisual render",
+    "aspect": "16:9",
+    "width": 1280,
+    "height": 720,
+    "fps": 30,
+    "duration": 60,
+    "videoUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_754c50019a0d.mp4",
+    "posterUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_754c50019a0d.jpg",
+    "createdAt": "2026-12-28T19:36:55.821Z",
+    "tags": [],
+    "scene": "spectrum-ring",
+    "musicStyle": "dnb",
+    "hasVoiceover": true,
+    "version": "v2",
+    "filmId": "film_1c66334d1bd4",
+    "chapter": 3,
+    "renderSeconds": null,
+    "output": "mp4"
+  },
+  {
     "id": "job_47658c403dd2",
     "title": "The Ghost",
     "concept": "Procedural audiovisual render",
