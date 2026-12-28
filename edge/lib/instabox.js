@@ -81,6 +81,19 @@ export function createInstaBox(env) {
     async getMachine(id) {
       return call("GET", `/machines/${id}`);
     },
+    /** Every sandbox of the org (free plan allows one at a time). */
+    async listMachines() {
+      const out = [];
+      let cursor = null;
+      for (let page = 0; page < 20; page++) {
+        const d = await call("GET", "/machines", cursor ? { query: { cursor } } : undefined);
+        const list = Array.isArray(d) ? d : (d && d.machines) || [];
+        out.push(...list);
+        cursor = d && d.nextCursor ? d.nextCursor : null;
+        if (!cursor) break;
+      }
+      return out;
+    },
     async deleteMachine(id) {
       return call("DELETE", `/machines/${id}`, {
         headers: { "X-Confirm-Delete": id, "Idempotency-Key": `del-${id}-${Date.now()}` },

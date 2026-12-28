@@ -33,8 +33,8 @@ const bin = { ffmpeg: tools.ffmpeg(), ffprobe: tools.ffprobe(), chrome: tools.ch
 out.ffmpeg = bin.ffmpeg ? { path: bin.ffmpeg, version: probe(bin.ffmpeg, ["-version"]) } : null;
 out.ffprobe = bin.ffprobe ? { path: bin.ffprobe, version: probe(bin.ffprobe, ["-version"]) } : null;
 out.chrome = bin.chrome ? { path: bin.chrome, version: probe(bin.chrome, ["--version"]) } : null;
-out.sclang = bin.sclang ? { path: bin.sclang, version: probe(bin.sclang, ["-version"]) } : null;
-out.scsynth = bin.scsynth ? { path: bin.scsynth, version: probe(bin.scsynth, ["-version"]) } : null;
+out.sclang = bin.sclang ? { path: bin.sclang, version: probe(bin.sclang, ["-v"]) } : null;
+out.scsynth = bin.scsynth ? { path: bin.scsynth, version: probe(bin.scsynth, ["-v"]) } : null;
 out.kokoroCli = spawnSync("which", ["kokoro-cli"]).status === 0 ? "kokoro-cli" : null;
 out.kokoroModels = ["/data/models/kokoro/kokoro-v1.0.onnx", "/data/models/kokoro/voices-v1.0.bin"].every((p) => fs.existsSync(p));
 

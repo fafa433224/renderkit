@@ -176,7 +176,8 @@ export async function mixAudio({ spec, raw, voFile, outFile, progress = () => {}
     inputs.push("-f", "lavfi", "-i", `anullsrc=r=${SR}:cl=stereo`);
     filters.push(`[0:a]anull[x]`);
   } else if (hasRaw && hasVo) {
-    if (duck > 0) filters.push("[m]asplit=2[sc][dry]", `[sc][vo]sidechaincompress=threshold=0.03:ratio=${fmtNum(1 + duck * 14, 2)}:attack=15:release=280:makeup=1[ducked]`, "[ducked][vo]amix=inputs=2:duration=first:normalize=0[x]");
+    // sidechaincompress takes [signal][sidechain]: the music is compressed by the voice envelope
+    if (duck > 0) filters.push("[vo]asplit=2[vo_sc][vo_mix]", `[m][vo_sc]sidechaincompress=threshold=0.03:ratio=${fmtNum(1 + duck * 14, 2)}:attack=15:release=280:makeup=1[ducked]`, "[ducked][vo_mix]amix=inputs=2:duration=first:normalize=0[x]");
     else filters.push("[m][vo]amix=inputs=2:duration=first:normalize=0[x]");
   } else {
     filters.push(`${hasRaw ? "[m]" : "[vo]"}anull[x]`);

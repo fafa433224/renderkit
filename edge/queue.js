@@ -595,6 +595,21 @@ export class RenderKitQueue {
         return this.schedule();
       }
       if (err.code === "snapshot_not_found" || err.code === "missing_snapshot") await this.setMeta({ snapshotId: null });
+      if (err instanceof InstaBoxError && err.code === "quota_exceeded" && !job.quotaCleanup) {
+        // The free plan allows a single sandbox: a stale one (earlier session, crashed job) blocks creation.
+        // Delete every sandbox that is not rendering a live job, then retry once.
+        job.quotaCleanup = true;
+        let list = [];
+        try { list = await this.ib.listMachines(); } catch (e) { job.worker = { stage: "machine", msg: `quota reached; cannot list sandboxes: ${truncate(e.message, 120)}` }; }
+        let freed = 0;
+        for (const m of list) {
+          if (!m || !m.id || m.id === active.machineId) continue;
+          try { await this.ib.deleteMachine(m.id); freed++; } catch { /* best effort */ }
+        }
+        job.worker = { stage: "machine", msg: `freed ${freed} stale InstaBox sandbox, retrying` };
+        this.putJob(job);
+        return this.schedule(3000);
+      }
       return this.failJob(job, { code: err.code || "create_failed", message: err.message }, active);
     }
   }
@@ -854,6 +869,7 @@ export class RenderKitQueue {
   async recordThroughput(job) {
     const s = job.stats;
     if (!s || !s.pix || !s.msPerFrame || !s.pages || job.type !== JOB_TYPE.RENDER) return;
+    if (Number(s.frames) < 240) return; // short clips are dominated by browser start-up, not pixels
     const cost = Number(s.cost) || 1;
     const parallel = 1 + (Number(s.pages) - 1) * 0.72;
     const perPageMs = Number(s.msPerFrame) * parallel;
