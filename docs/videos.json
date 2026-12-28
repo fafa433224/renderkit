@@ -1,5 +1,27 @@
 [
   {
+    "id": "job_47658c403dd2",
+    "title": "The Ghost",
+    "concept": "Procedural audiovisual render",
+    "aspect": "16:9",
+    "width": 1280,
+    "height": 720,
+    "fps": 30,
+    "duration": 60,
+    "videoUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_47658c403dd2.mp4",
+    "posterUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_47658c403dd2.jpg",
+    "createdAt": "2026-12-28T19:34:06.199Z",
+    "tags": [],
+    "scene": "matrix-rain",
+    "musicStyle": "dark_tension",
+    "hasVoiceover": true,
+    "version": "v2",
+    "filmId": "film_1c66334d1bd4",
+    "chapter": 2,
+    "renderSeconds": null,
+    "output": "mp4"
+  },
+  {
     "id": "job_488ef3e82a01",
     "title": "The Deep",
     "concept": "Procedural audiovisual render",
