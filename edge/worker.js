@@ -358,6 +358,7 @@ async function deleteMachine(env, machineId) {
       headers: {
         "X-API-Key": env.INSTABOX_API_KEY,
         "X-Confirm-Delete": machineId,
+        "Idempotency-Key": crypto.randomUUID(),
       },
     });
     if (!res.ok && res.status !== 404) {
@@ -572,7 +573,7 @@ async function runJob(env, jobId, payload, warnings) {
     await execOnMachine(
       env,
       machineId,
-      "nohup bash /data/renderkit/worker/run.sh /data/job/payload.json > /data/job/run.log 2>&1 &"
+      "setsid bash -c 'bash /data/renderkit/worker/run.sh /data/job/payload.json > /data/job/run.log 2>&1' </dev/null >/dev/null 2>&1 &"
     );
 
     let lastKeepalive = Date.now();

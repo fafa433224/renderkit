@@ -127,51 +127,73 @@ export async function renderSuperColliderAudio(payload, outDir) {
 
   scoreRows.push(`[${(duration + 0.5).toFixed(3)}, [\\c_set, 0, 0]]`);
 
-  const scd = `
-("${synthLibPath}").load;
-~rkLoadSynthDefs.value;
+  fs.mkdirSync(outDir, { recursive: true });
 
-(
-var score = Score([
+  const scd = `(
+var score, opts;
+try {
+  ("${synthLibPath}").load;
+  ~rkLoadSynthDefs.value;
+
+  score = Score([
 ${scoreRows.join(",\n")}
-]);
+  ]);
 
-var opts = ServerOptions.new
-  .numOutputBusChannels_(2)
-  .sampleRate_(48000)
-  .blockSize_(32);
+  opts = ServerOptions.new
+    .numOutputBusChannels_(2)
+    .sampleRate_(48000)
+    .blockSize_(32);
 
-score.recordNRT(
-  oscFilePath: "${oscPath}",
-  outputFilePath: "${wavPath}",
-  sampleRate: 48000,
-  headerFormat: "WAV",
-  sampleFormat: "int24",
-  options: opts,
-  duration: ${(duration + 0.5).toFixed(3)},
-  action: {
-    "SC_NRT_DONE".postln;
-    0.exit;
-  }
-);
+  score.recordNRT(
+    oscFilePath: "${oscPath}",
+    outputFilePath: "${wavPath}",
+    sampleRate: 48000,
+    headerFormat: "WAV",
+    sampleFormat: "int24",
+    options: opts,
+    duration: ${(duration + 0.5).toFixed(3)},
+    action: {
+      "SC_NRT_DONE".postln;
+      0.exit;
+    }
+  );
+} { |err|
+  ("SC_NRT_ERROR: " ++ err.errorString).postln;
+  1.exit;
+};
 )
 `;
 
   fs.writeFileSync(scoreScriptPath, scd, "utf8");
 
   try {
-    await execFileAsync("sclang", [scoreScriptPath], { timeout: 120000 });
+    const { stdout, stderr } = await execFileAsync(
+      "bash",
+      ["-c", `QT_QPA_PLATFORM=offscreen sclang "${scoreScriptPath}" </dev/null`],
+      { timeout: 60000 }
+    );
+    const logs = `${stdout || ""}\n${stderr || ""}`;
+    if (logs.includes("Error: parsing error") || logs.includes("FAILURE IN SERVER") || !logs.includes("SC_NRT_DONE")) {
+      throw new Error(`sclang reported NRT failure:\n${logs.slice(-1200)}`);
+    }
+    if (!fs.existsSync(wavPath) || fs.statSync(wavPath).size < 1024) {
+      throw new Error("sclang completed without producing a valid sc_mix.wav");
+    }
   } catch (err) {
-    // Fallback silent 48kHz WAV via FFmpeg if sclang is unavailable in non-snapshot local dev
-    await execFileAsync("ffmpeg", [
-      "-y",
-      "-f", "lavfi",
-      "-i", `anullsrc=channel_layout=stereo:sample_rate=48000`,
-      "-t", String(duration),
-      "-c:a", "pcm_s24le",
-      wavPath,
-    ]);
-    console.warn("sclang fallback used:", err.message);
+    // Only use FFmpeg silent fallback if sclang binary itself does not exist (non-snapshot dev)
+    if (String(err.message).includes("ENOENT") || String(err.message).includes("not found")) {
+      await execFileAsync("ffmpeg", [
+        "-y",
+        "-f", "lavfi",
+        "-i", `anullsrc=channel_layout=stereo:sample_rate=48000`,
+        "-t", String(duration),
+        "-c:a", "pcm_s24le",
+        wavPath,
+      ]);
+      console.warn("sclang fallback used:", err.message);
+    } else {
+      throw err;
+    }
   }
 
   return { wavPath, events };

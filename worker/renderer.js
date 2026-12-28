@@ -202,7 +202,9 @@ export async function renderFramesToVideo(payload, events, outDir) {
   const videoOnlyPath = path.join(outDir, "video_only.mp4");
   fs.writeFileSync(sceneHtmlPath, buildSceneDocument(payload, events), "utf8");
 
-  const chromePath = fs.existsSync("/usr/bin/google-chrome") ? "/usr/bin/google-chrome" : undefined;
+  const chromePath = ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"].find((p) =>
+    fs.existsSync(p)
+  );
   const browser = await chromium.launch({
     headless: true,
     ...(chromePath ? { executablePath: chromePath } : {}),
@@ -210,7 +212,10 @@ export async function renderFramesToVideo(payload, events, outDir) {
       "--headless=new",
       "--no-sandbox",
       "--ignore-gpu-blocklist",
-      "--use-angle=vulkan",
+      "--use-gl=angle",
+      "--use-angle=swiftshader",
+      "--enable-unsafe-swiftshader",
+      "--enable-webgl",
       "--disable-dev-shm-usage",
       "--disable-background-timer-throttling",
     ],

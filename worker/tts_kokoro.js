@@ -8,12 +8,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
+import { createRequire } from "node:module";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
+const require = createRequire(import.meta.url);
 
 const MODEL_PATH = "/data/models/kokoro/kokoro-v1.0.onnx";
 const VOICES_PATH = "/data/models/kokoro/voices-v1.0.bin";
+const HF_MODEL_ID = "onnx-community/Kokoro-82M-v1.0-ONNX";
 
 export async function renderVoiceover(payload, outDir) {
   const text = payload.voiceover?.text?.trim();
@@ -21,40 +24,44 @@ export async function renderVoiceover(payload, outDir) {
     return null;
   }
 
+  fs.mkdirSync(outDir, { recursive: true });
   const voice = String(payload.voiceover?.voice || "af_heart").replace(/[^a-zA-Z0-9_-]/g, "");
   const rawPath = path.join(outDir, "vo_raw.wav");
   const cleanPath = path.join(outDir, "vo.wav");
 
+  let rendered = false;
   if (fs.existsSync(MODEL_PATH) && fs.existsSync(VOICES_PATH)) {
-    // Invoke kokoro.cpp or kokoro-js CLI installed in the snapshot
     try {
       await execFileAsync(
         "kokoro-cli",
         ["--model", MODEL_PATH, "--voices", VOICES_PATH, "--voice", voice, "--text", text, "--out", rawPath],
         { timeout: 120000 }
       );
+      rendered = fs.existsSync(rawPath);
     } catch {
-      // Optional kokoro-js fallback if kokoro-cli binary is named differently
-      const { KokoroTTS } = await import("kokoro-js");
-      const tts = await KokoroTTS.from_pretrained(MODEL_PATH, { dtype: "fp32", device: "cpu" });
-      const audio = await tts.generate(text, { voice });
-      await audio.save(rawPath);
+      rendered = false;
     }
-
-    // Stage 4 Voiceover Cleanliness: remove DC drift + gentle 80 Hz high-pass filter
-    await execFileAsync("ffmpeg", [
-      "-y",
-      "-i", rawPath,
-      "-af", "highpass=f=80,dcshift=shift=0",
-      "-ar", "48000",
-      "-ac", "2",
-      "-c:a", "pcm_s24le",
-      cleanPath,
-    ]);
-    return cleanPath;
   }
 
-  return null;
+  if (!rendered) {
+    // Load via CJS entry so kokoro-js resolves its bundled voices/*.bin via __dirname
+    const { KokoroTTS } = require("kokoro-js");
+    const tts = await KokoroTTS.from_pretrained(HF_MODEL_ID, { dtype: "q8", device: "cpu" });
+    const audio = await tts.generate(text, { voice });
+    await audio.save(rawPath);
+  }
+
+  // Stage 4 Voiceover Cleanliness: remove DC drift + gentle 80 Hz high-pass filter
+  await execFileAsync("ffmpeg", [
+    "-y",
+    "-i", rawPath,
+    "-af", "highpass=f=80,dcshift=shift=0",
+    "-ar", "48000",
+    "-ac", "2",
+    "-c:a", "pcm_s24le",
+    cleanPath,
+  ]);
+  return cleanPath;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

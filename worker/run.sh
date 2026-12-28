@@ -47,7 +47,7 @@ if [ -f "${OUT_DIR}/vo.wav" ]; then
     -i "${OUT_DIR}/video_only.mp4" \
     -i "${OUT_DIR}/sc_mix.wav" \
     -i "${OUT_DIR}/vo.wav" \
-    -filter_complex "[1:a][2:a]sidechaincompress=threshold=0.04:ratio=6:attack=10:release=220[ducked];[ducked][2:a]amix=inputs=2:duration=first:normalize=0[aout]" \
+    -filter_complex "[2:a]apad[vo_pad];[vo_pad]asplit=2[vo_sc][vo_mix];[1:a][vo_sc]sidechaincompress=threshold=0.04:ratio=6:attack=10:release=220[ducked];[ducked][vo_mix]amix=inputs=2:duration=first:normalize=0[aout]" \
     -map 0:v:0 -map "[aout]" \
     -c:v copy -c:a aac -b:a 192k \
     -shortest -movflags +faststart \
