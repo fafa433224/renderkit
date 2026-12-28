@@ -1,20 +1,52 @@
-name = "renderkit-edge"
+# RenderKit v2 control plane — single live URL: Studio SPA (static assets) + REST + MCP.
+# The script name MUST stay "renderkit": it owns the live URL
+# https://renderkit.neuronbeyond.workers.dev and all stored secrets.
+name = "renderkit"
 main = "worker.js"
 compatibility_date = "2026-12-01"
-compatibility_flags = ["nodejs_compat"]
 
-[[kv_namespaces]]
-binding = "RENDERKIT_KV"
-id = "7c655efb94324d94a0f60e0246edac9b"
+# API/MCP routes run the Worker first; everything else is served from the
+# built Studio SPA (dist/), falling back to index.html for client routes.
+[assets]
+directory = "./dist"
+run_worker_first = [
+  "/api/*",
+  "/render",
+  "/render/*",
+  "/jobs/*",
+  "/status/*",
+  "/films/*",
+  "/mcp",
+  "/mcp/*",
+  "/health",
+  "/healthz",
+  "/llms.txt",
+  "/llms-full.txt",
+  "/openapi.json",
+  "/.well-known/*",]
 
+[[durable_objects.bindings]]
+name = "RENDERKIT_QUEUE"
+class_name = "RenderKitQueue"
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["RenderKitQueue"]
+
+# Non-secret tunables. Secrets (wrangler secret put): INSTABOX_API_KEY, GH_PAT,
+# GITHUB_REPO, SNAPSHOT_ID, GALLERY_BASE_URL, RK_ADMIN_KEY (optional).
 [vars]
-SNAPSHOT_ID = "renderkit-v1"
+MAX_JOB_MINUTES = "45"
+MAX_CLIP_SECONDS = "120"
+MAX_FILM_SECONDS = "1200"
+DAILY_MACHINE_MINUTES = "150"
+JOBS_PER_HOUR_PER_IP = "10"
+JOBS_PER_DAY_PER_IP = "40"
+RELEASE_TAG = "videos-v2"
+SNAPSHOT_FALLBACK = "renderkit-v1"
 
 [triggers]
 crons = ["* * * * *"]
 
-# Configure sensitive values exclusively via Wrangler secrets:
-#   wrangler secret put INSTABOX_API_KEY
-#   wrangler secret put GH_PAT
-#   wrangler secret put GITHUB_REPO
-#   wrangler secret put GALLERY_BASE_URL
+[observability]
+enabled = true
