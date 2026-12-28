@@ -705,6 +705,53 @@ describe("RenderKit v2 end to end (wrangler dev --local + instabox-mock)", () =>
     assert.deepEqual(liveMachines(await mockState()), [], "no machine left behind");
   });
 
+  test("film built only from finished clips (jobId + videoUrl) stitches at once; dead references fail fast", { timeout: FILM_TIMEOUT, skip: skipRender || false }, async () => {
+    const films = (await api("GET", "/api/films")).json.films;
+    const src = films.find((f) => f.chapters?.length >= 2 && f.chapters.every((c) => c.videoUrl));
+    assert.ok(src, "a finished multi-chapter film is needed as the clip source");
+    const [a, b] = src.chapters;
+    const bad = await api("POST", "/api/films", { title: "dead clip", segments: [{ name: "nope", jobId: "job_nope0000000" }] });
+    assert.equal(bad.status, 422, bad.text);
+    assert.equal(bad.json.error.code, "clip_unavailable");
+    assert.equal(bad.json.error.detail.jobId, "job_nope0000000");
+    assert.equal(bad.json.error.detail.jobState, null);
+
+    const res = await api("POST", "/api/films", { title: "E2E clip film", transition: { type: "fade", duration: 0.5 }, segments: [{ name: "by job", jobId: a.jobId }, { name: "by url", videoUrl: b.videoUrl, duration: 2 }] });
+    assert.equal(res.status, 202, res.text);
+    let film = res.json;
+    assert.equal(film.state, "stitching", "nothing to render: the stitch is queued immediately");
+    assert.equal(film.chapterJobs.length, 0);
+    assert.equal(film.chapters.length, 2);
+    assert.equal(film.chapters[0].jobId, a.jobId);
+    assert.equal(film.chapters[0].videoUrl, a.videoUrl, "jobId clip resolved to its job's video");
+    assert.equal(film.chapters[0].width, a.width);
+    assert.equal(film.chapters[1].videoUrl, b.videoUrl);
+    assert.ok(film.stitchJobId);
+
+    const t0 = Date.now();
+    while (Date.now() - t0 < FILM_TIMEOUT) {
+      film = (await api("GET", `/films/${film.id}`)).json;
+      if (["done", "failed"].includes(film.state)) break;
+      await sleep(2000);
+    }
+    assert.equal(film.state, "done", JSON.stringify(film.error));
+    assert.equal(film.chapters[0].start, 0);
+    assert.ok(Math.abs(film.chapters[1].start - (a.duration - 0.5)) < 0.1, `chapter 2 starts after the overlap (${film.chapters[1].start})`);
+    assert.ok(Math.abs(film.duration - (a.duration + 2 - 0.5)) < 0.2, `film.duration ${film.duration}`);
+    const stitch = (await api("GET", `/status/${film.stitchJobId}`)).json;
+    assert.equal(stitch.state, "done");
+    assert.equal(stitch.stats.segments, 2);
+    assert.equal(stitch.result.videoUrl, film.result.videoUrl);
+    const video = await fetchBytes(film.result.videoUrl);
+    assert.equal(video.status, 200);
+    const file = path.join(OUT, `${film.id}.mp4`);
+    fs.writeFileSync(file, video.bytes);
+    if (bins.ffprobe) assertVideoStream(probe(file).info, { width: 640, height: 360, fps: 15, duration: a.duration + 1.5, tolerance: 0.3, label: "clip-only film" });
+    const jobs = (await api("GET", "/api/jobs?limit=50")).json.jobs.filter((j) => j.filmId === film.id);
+    assert.equal(jobs.length, 1, "a clip-only film runs exactly one job: the stitch");
+    assert.deepEqual(liveMachines(await mockState()), [], "no machine left behind");
+  });
+
   test("runtime failure → render_failed with the worker log; machine released; retry completes the job", { timeout: 2 * JOB_TIMEOUT + 60_000, skip: skipRender || skipFaults || false }, async () => {
     await mockConfig({ env: { RK_CHROME: "/nonexistent/chrome-e2e" } });
     let failedId;

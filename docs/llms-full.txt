@@ -190,7 +190,7 @@ bloom (screen-blended blurred highlights), vignette, grain, chroma (chromatic ab
     { "videoUrl": "https://github.com/…/x.mp4" }            // or a clip hosted on GitHub / github.io / workers.dev
   ]
 }
-Chapters render one by one (each a normal job), then a stitch job joins them with the transition (video + audio crossfade). Limits: ≤ 24 segments, total ≤ 1200 s. film.chapters[].start/end give the timeline (for the gallery player). Long videos must be films (clips are capped at 120 s / 45 machine-minutes).
+Chapters render one by one (each a normal job), then a stitch job joins them with the transition (video + audio cross-fade). A film made only of clips skips rendering and stitches immediately. Clip references must be usable at submit time: { "jobId" } → a job that is already done (state "done" with a published video); { "videoUrl" } → https on github.com / githubusercontent.com / github.io / workers.dev. Otherwise the film is rejected with 422 clip_unavailable and error.detail (segment, jobId, jobState, jobHasVideo). Limits: ≤ 24 segments, total ≤ 1200 s. film.chapters[].start/end give the timeline (for the gallery player). Long videos must be films (clips are capped at 120 s / 45 machine-minutes).
 
 ## RENDER FARM & BUDGET (InstaBox free tier)
 - One machine at a time (4 vCPU, 8 GiB, no GPU); jobs queue FIFO (depth 12 per submit; films get +12).

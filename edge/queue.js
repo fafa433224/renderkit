@@ -105,7 +105,7 @@ function parseTailingJson(text) {
 
 function pickStats(raw) {
   const out = {};
-  for (const k of ["frames", "fps", "msPerFrame", "captureMs", "audioMs", "voiceMs", "encodeMs", "totalMs", "pages", "pix", "cost", "durationSec", "sizeBytes", "outputExt"]) {
+  for (const k of ["frames", "fps", "msPerFrame", "captureMs", "audioMs", "voiceMs", "encodeMs", "totalMs", "pages", "pix", "cost", "durationSec", "sizeBytes", "outputExt", "segments", "width", "height"]) {
     if (raw[k] !== undefined && (typeof raw[k] === "number" || typeof raw[k] === "string")) out[k] = raw[k];
   }
   return out;
@@ -164,10 +164,22 @@ function manifestFilm(film) {
   };
 }
 
-export function allowedClipUrl(url) {
+/** Clips may come from RenderKit/GitHub Pages/workers.dev over https. Local emulators (wrangler dev
+ *  against a loopback GitHub mock) may also serve http://127.0.0.1 / localhost assets. */
+export function allowedClipUrl(url, localEmulator = false) {
   try {
     const u = new URL(url);
-    return u.protocol === "https:" && /(^|\.)(github\.com|githubusercontent\.com|github\.io|workers\.dev)$/.test(u.hostname) && !u.username && !u.password;
+    if (u.username || u.password) return false;
+    if (u.protocol === "https:") return /(^|\.)(github\.com|githubusercontent\.com|github\.io|workers\.dev)$/.test(u.hostname);
+    return localEmulator && u.protocol === "http:" && /^(127\.0\.0\.1|localhost|\[::1\])$/.test(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function localEmulator(env) {
+  try {
+    return /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/.test(env?.GITHUB_API_BASE || "");
   } catch {
     return false;
   }
@@ -386,8 +398,23 @@ export class RenderKitQueue {
   }
 
   async submitFilm({ film, warnings = [], estimate, client = {} }) {
+    this.localEmulator = localEmulator(this.env);
     const renders = film.segments.filter((s) => s.kind === "render");
     const total = renders.length + 1;
+    // Clips must be usable now: a film should never wait for its chapters to render only to fail at the stitch step.
+    for (let i = 0; i < film.segments.length; i++) {
+      const s = film.segments[i];
+      if (s.kind !== "clip") continue;
+      const src = s.jobId ? this.getJob(s.jobId) : null;
+      const url = s.videoUrl || src?.result?.videoUrl || null;
+      if (!url || !allowedClipUrl(url, this.localEmulator)) {
+        const err = new Error(`Segment ${i + 1} (${s.name || "clip"}) has no usable video. Reference a finished RenderKit job ({ "jobId": "job_…" in state "done" }) or an https URL on github.com / githubusercontent.com / github.io / workers.dev.`);
+        err.code = "clip_unavailable";
+        err.status = 422;
+        err.extra = { detail: { segment: i + 1, jobId: s.jobId || null, videoUrl: s.videoUrl || null, jobState: src?.state || null, jobHasVideo: !!src?.result?.videoUrl, allowedHosts: "github.com, githubusercontent.com, github.io, workers.dev" } };
+        throw err;
+      }
+    }
     // A film is one creative request: it costs a few rate-limit credits (not one per chapter).
     const credits = Math.min(3, 1 + Math.ceil(renders.length / 4));
     await this.checkBudgets(client, credits, QUEUE_MAX_FILM);
@@ -396,27 +423,35 @@ export class RenderKitQueue {
     const record = {
       id: filmId, state: "rendering", title: film.title, concept: film.concept, tags: film.tags, aspect: film.aspect, quality: film.quality,
       transition: film.transition, duration: film.duration, createdAt, finishedAt: null, warnings: warnings.slice(0, 40), error: null, result: null,
-      estimate: estimate || null,
-      segments: film.segments.map((s) => ({ kind: s.kind, name: s.name, jobId: null, videoUrl: s.videoUrl || null, duration: s.duration || null, scene: s.kind === "render" ? s.spec.scene.id : null, posterUrl: null })),
-      chapters: [], chapterJobs: [], stitchJobId: null,
+      estimate: estimate || null, segments: [], chapters: [], chapterJobs: [], stitchJobId: null,
     };
     const queue = await this.getQueue();
     let chapterIdx = 0;
     for (let i = 0; i < film.segments.length; i++) {
       const seg = film.segments[i];
-      if (seg.kind !== "render") continue;
+      if (seg.kind === "clip") {
+        const src = seg.jobId ? this.getJob(seg.jobId) : null;
+        const videoUrl = seg.videoUrl || src.result.videoUrl;
+        const posterUrl = src?.result?.posterUrl || null;
+        const duration = seg.duration || src?.stats?.durationSec || src?.duration || null;
+        const scene = src?.scene || null;
+        record.segments.push({ kind: "clip", name: seg.name, jobId: seg.jobId || null, videoUrl, duration, scene, posterUrl });
+        record.chapters.push({ title: seg.name || `Clip ${i + 1}`, jobId: seg.jobId || null, videoUrl, posterUrl, start: 0, end: 0, duration, scene, width: src?.width || null, height: src?.height || null });
+        continue;
+      }
       const job = this.newJob(seg.spec, { filmId, chapter: chapterIdx + 1, warnings: seg.warnings, estimate: seg.estimate, client });
       job.createdAt = createdAt;
       this.sql.exec("INSERT INTO specs (id, created, json) VALUES (?, ?, ?)", job.id, Date.now() + i, JSON.stringify(sortKeys(seg.spec)));
       this.putJob(job);
       queue.push(job.id);
-      record.segments[i].jobId = job.id;
+      record.segments.push({ kind: "render", name: seg.name, jobId: job.id, videoUrl: null, duration: seg.spec.duration, scene: seg.spec.scene.id, posterUrl: null });
       record.chapterJobs.push({ id: job.id, title: seg.spec.title, state: "queued", progress: 1 });
       record.chapters.push({ title: seg.name || seg.spec.title, jobId: job.id, videoUrl: null, posterUrl: null, start: 0, end: 0, duration: seg.spec.duration, scene: seg.spec.scene.id, width: seg.spec.width, height: seg.spec.height });
       chapterIdx++;
     }
     await this.ctx.storage.put("queue", queue);
-    this.putFilm(record);
+    if (!renders.length) await this.startStitch(record); // nothing to render: stitch right away
+    else this.putFilm(record);
     const daily = await this.daily();
     await this.ctx.storage.put("meta", { ...(await this.getMeta()), daily: { ...daily, jobs: (daily.jobs || 0) + total } });
     await this.schedule(1500);
@@ -1012,70 +1047,71 @@ export class RenderKitQueue {
       film.segments[segIdx].duration = job.stats?.durationSec || film.segments[segIdx].duration;
     }
     const pending = film.chapterJobs.some((c) => !TERMINAL_STATES.has(c.state));
-    if (!pending) {
-      const segments = [];
-      for (let i = 0; i < film.segments.length; i++) {
-        const seg = film.segments[i];
-        if (seg.kind === "clip") {
-          let url = seg.videoUrl;
-          if (!url && seg.jobId) {
-            const src = this.getJob(seg.jobId);
-            url = src?.result?.videoUrl || null;
-            seg.posterUrl = src?.result?.posterUrl || null;
-            seg.duration = seg.duration || src?.stats?.durationSec || null;
-          }
-          if (!url || !allowedClipUrl(url)) {
-            film.state = "failed";
-            const srcNow = seg.jobId ? this.getJob(seg.jobId) : null;
-            film.error = { code: "clip_unavailable", message: `Segment ${i + 1} (${seg.name || "unnamed"}): no usable video. Clips must reference a finished RenderKit job (jobId) or an https URL on github.com / githubusercontent.com / github.io / workers.dev.`, detail: { kind: seg.kind, jobId: seg.jobId || null, videoUrl: seg.videoUrl || null, jobState: srcNow?.state || null, jobResult: !!srcNow?.result?.videoUrl, urlTried: url || null } };
-            film.finishedAt = nowIso();
-            this.putFilm(film);
-            return;
-          }
-          seg.videoUrl = url;
-          segments.push({ url, posterUrl: seg.posterUrl || null, title: seg.name || `Segment ${i + 1}`, duration: seg.duration || null });
-          continue;
-        }
-        const src = seg.jobId ? this.getJob(seg.jobId) : null;
-        if (!src?.result?.videoUrl) {
-          film.state = "failed";
-          film.error = { code: "chapter_missing", message: `Chapter ${i + 1} has no rendered video.` };
-          film.finishedAt = nowIso();
-          this.putFilm(film);
-          return;
-        }
-        segments.push({ url: src.result.videoUrl, posterUrl: src.result.posterUrl || null, title: seg.name || src.title, duration: src.stats?.durationSec || seg.duration });
+    if (!pending) return this.startStitch(film);
+    this.putFilm(film);
+  }
+
+  /**
+   * Every chapter is finished (or the film only references clips): resolve each segment to a
+   * playable URL, lay out the chapter timeline and queue the stitch job. Any dead segment fails
+   * the film here, with the reason in error.detail.
+   */
+  async startStitch(film) {
+    this.localEmulator = localEmulator(this.env);
+    const resolved = [];
+    for (let i = 0; i < film.segments.length; i++) {
+      const seg = film.segments[i];
+      const src = seg.jobId ? this.getJob(seg.jobId) : null;
+      const url = seg.kind === "clip" ? seg.videoUrl || src?.result?.videoUrl || null : src?.result?.videoUrl || null;
+      if (!url || (seg.kind === "clip" && !allowedClipUrl(url, this.localEmulator))) {
+        const fail = (code, msg) => ({ code, message: msg, detail: { segment: i + 1, kind: seg.kind, jobId: seg.jobId || null, videoUrl: seg.videoUrl || null, jobState: src?.state || null, jobHasVideo: !!src?.result?.videoUrl, urlTried: url || null, jobError: src?.error?.code || null } });
+        film.state = "failed";
+        film.error =
+          seg.kind === "clip"
+            ? fail("clip_unavailable", `Segment ${i + 1} (${seg.name || "clip"}): no usable video. Clips must reference a finished RenderKit job (jobId) or an https URL on github.com / githubusercontent.com / github.io / workers.dev.`)
+            : fail("chapter_missing", `Chapter ${i + 1} has no rendered video.`);
+        film.finishedAt = nowIso();
+        this.putFilm(film);
+        return;
       }
-      let t = 0;
-      film.chapters = film.chapters.map((c, i) => {
-        const fade = i > 0 && film.transition.type !== "cut" ? film.transition.duration : 0;
-        const start = Math.max(0, t - fade);
-        t = start + (c.duration || 0);
-        return { ...c, start: Math.round(start * 100) / 100, end: Math.round(t * 1000) / 1000 }; // FIX: /100 not /1000
-      });
-      film.duration = Math.round(t * 100) / 100;
-      const fps = film.segments.find((s) => s.kind === "render")?.spec?.fps || null;
-      const stitchSpec = {
-        title: film.title, transition: film.transition, segments, aspect: film.aspect,
-        fps: fps || null,
-        width: film.chapters[0]?.width || null, height: film.chapters[0]?.height || null,
-      };
-      const stitch = this.newJob(
-        { title: film.title, concept: film.concept, duration: film.duration, aspect: film.aspect, quality: film.quality, scene: { id: null }, output: "mp4" },
-        { type: JOB_TYPE.STITCH, filmId: film.id, warnings: film.warnings || [], estimate: film.estimate || null }
-      );
-      stitch.outputExt = "mp4";
-      stitch.fps = fps;
-      stitch.width = film.chapters[0]?.width || null;
-      stitch.height = film.chapters[0]?.height || null;
-      this.sql.exec("INSERT INTO specs (id, created, json) VALUES (?, ?, ?)", stitch.id, Date.now(), JSON.stringify(sortKeys(stitchSpec)));
-      this.putJob(stitch);
-      const queue = await this.getQueue();
-      queue.push(stitch.id);
-      await this.ctx.storage.put("queue", queue);
-      film.stitchJobId = stitch.id;
-      film.state = "stitching";
+      const posterUrl = seg.kind === "clip" ? seg.posterUrl || src?.result?.posterUrl || null : src.result.posterUrl || null;
+      const duration = seg.kind === "clip" ? seg.duration || src?.stats?.durationSec || src?.duration || null : src.stats?.durationSec || seg.duration;
+      resolved.push({ url, posterUrl, title: seg.name || src?.title || `Segment ${i + 1}`, duration, width: src?.width || null, height: src?.height || null, fps: src?.fps || null, specFps: src ? this.getSpec(src.id)?.fps : null });
     }
+    let t = 0;
+    film.chapters = film.chapters.map((c, i) => {
+      const r = resolved[Math.min(i, resolved.length - 1)] || {};
+      const fade = i > 0 && film.transition.type !== "cut" ? film.transition.duration : 0;
+      const start = Math.max(0, t - fade);
+      t = start + (c.duration || r.duration || 0);
+      return { ...c, videoUrl: r.url || c.videoUrl || null, posterUrl: r.posterUrl || c.posterUrl || null, start: Math.round(start * 100) / 100, end: Math.round(t * 1000) / 1000, ...(r.width ? { width: r.width } : {}), ...(r.height ? { height: r.height } : {}) };
+    });
+    film.segments = film.segments.map((seg, i) => ({ ...seg, videoUrl: resolved[i].url, posterUrl: resolved[i].posterUrl, duration: resolved[i].duration || seg.duration }));
+    const total = Math.round(t * 100) / 100;
+    film.duration = total;
+    const first = resolved.find((r) => r.specFps) || resolved.find((r) => r.fps) || null;
+    const width = resolved.find((r) => r.width)?.width || null;
+    const height = resolved.find((r) => r.height)?.height || null;
+    const stitchSpec = {
+      title: film.title, transition: film.transition,
+      segments: resolved.map(({ url, posterUrl, title, duration }) => ({ url, posterUrl, title, duration })),
+      aspect: film.aspect, fps: first?.specFps || first?.fps || null, width, height,
+    };
+    const stitch = this.newJob(
+      { title: film.title, concept: film.concept, duration: total, aspect: film.aspect, quality: film.quality, scene: { id: null }, output: "mp4" },
+      { type: JOB_TYPE.STITCH, filmId: film.id, warnings: film.warnings || [], estimate: film.estimate || null }
+    );
+    stitch.outputExt = "mp4";
+    stitch.fps = stitchSpec.fps;
+    stitch.width = width;
+    stitch.height = height;
+    this.sql.exec("INSERT INTO specs (id, created, json) VALUES (?, ?, ?)", stitch.id, Date.now(), JSON.stringify(sortKeys(stitchSpec)));
+    this.putJob(stitch);
+    const queue = await this.getQueue();
+    queue.push(stitch.id);
+    await this.ctx.storage.put("queue", queue);
+    film.stitchJobId = stitch.id;
+    film.state = "stitching";
     this.putFilm(film);
   }
 

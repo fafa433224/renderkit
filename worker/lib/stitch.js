@@ -91,19 +91,19 @@ export async function stitchFilm({ payload, jobDir = JOB_DIR, progress = () => {
   const total = Math.max(0.5, durs.reduce((a, b) => a + b, 0) - fadeTotal);
   const inputs = [];
   const filters = [];
-  const audioIndex = [];
+  let inputIdx = 0; // counts -i options: filter_complex references inputs by their position
   files.forEach((f, i) => {
     inputs.push("-i", f.file);
+    const vi = inputIdx++;
     const d = durs[i].toFixed(3);
-    filters.push(`[${i}:v]fps=${fps},scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,trim=0:${d},setpts=PTS-STARTPTS,format=yuv420p[v${i}]`);
+    // fps must come after setpts: setpts clears the frame rate and xfade rejects variable-rate inputs.
+    filters.push(`[${vi}:v]scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,trim=0:${d},setpts=PTS-STARTPTS,fps=${fps},format=yuv420p[v${i}]`);
     if (f.info.hasAudio) {
-      audioIndex.push(i);
-      filters.push(`[${i}:a]aresample=${SR},aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=0:${d},asetpts=PTS-STARTPTS[a${i}]`);
+      filters.push(`[${vi}:a]aresample=${SR},aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=0:${d},asetpts=PTS-STARTPTS[a${i}]`);
     } else {
-      const idx = inputs.length / 2;
       inputs.push("-f", "lavfi", "-t", d, "-i", `anullsrc=r=${SR}:cl=stereo`);
-      audioIndex.push(idx);
-      filters.push(`[${idx}:a]atrim=0:${d},asetpts=PTS-STARTPTS[a${i}]`);
+      const ai = inputIdx++;
+      filters.push(`[${ai}:a]atrim=0:${d},asetpts=PTS-STARTPTS[a${i}]`);
     }
   });
   let lastV = "v0";
@@ -125,7 +125,8 @@ export async function stitchFilm({ payload, jobDir = JOB_DIR, progress = () => {
       const vo = i === files.length - 1 ? "vout" : `vx${i}`;
       const ao = i === files.length - 1 ? "aout" : `ax${i}`;
       filters.push(`[${lastV}][v${i}]xfade=transition=${xfade}:duration=${T.toFixed(3)}:offset=${offset}[${vo}]`);
-      filters.push(`[${lastA}][a${i}]acrossfade=d1=${T.toFixed(3)}:d2=${T.toFixed(3)}:c1=tri:c2=tri[${ao}]`);
+      // acrossfade has a single duration option (d) with overlap=true (default): the first stream's end overlaps the second's start, exactly like xfade.
+      filters.push(`[${lastA}][a${i}]acrossfade=d=${T.toFixed(3)}:c1=tri:c2=tri[${ao}]`);
       acc += durs[i] - T;
       lastV = vo;
       lastA = ao;
