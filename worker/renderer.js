@@ -109,6 +109,9 @@ function buildInjectedRuntime(payload, events) {
       if (typeof window.renderFrame === "function") {
         await window.renderFrame(time, frame, window.__RK__);
       }
+      if (typeof window.renderOverlay === "function") {
+        await window.renderOverlay(time, frame, window.__RK__);
+      }
     };
   `;
 }
@@ -128,6 +131,7 @@ function buildSceneDocument(payload, events) {
       height: ${payload.height}px;
       overflow: hidden;
       background: #050505;
+      position: relative;
     }
     ${payload.css || ""}
   </style>
@@ -175,11 +179,13 @@ function buildSceneDocument(payload, events) {
           const uEnergy = gl.getUniformLocation(prog, "u_energy");
           const uSeed = gl.getUniformLocation(prog, "u_seed");
           const uCut = gl.getUniformLocation(prog, "u_cut");
+          const uProg = gl.getUniformLocation(prog, "u_progress");
           if (uTime) gl.uniform1f(uTime, time);
           if (uRes) gl.uniform2f(uRes, rk.width, rk.height);
           if (uEnergy) gl.uniform1f(uEnergy, window.__RK_HELPERS__.eventEnergy(time));
           if (uSeed) gl.uniform1f(uSeed, (rk.seed % 10000) / 10000);
           if (uCut) gl.uniform1f(uCut, window.__RK_HELPERS__.cutIndex(time));
+          if (uProg) gl.uniform1f(uProg, Math.min(1, Math.max(0, time / Math.max(0.001, rk.duration))));
           gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         };
       }
