@@ -27,8 +27,9 @@ SCENARIOS = [
     ("studio-voice", "#/studio/voice", []),
     ("studio-look", "#/studio/look", []),
     ("studio-review", "#/studio/review", []),
-    ("studio-error", "#/studio/scene", [("eval", "localStorage.removeItem('renderkit.studio.draft.v2')"), ("reload", 0), ("click", "[role=radio][aria-checked=false] >> nth=0"), ("tab", "Review")]),
-    ("studio-glsl", "#/studio/scene", [("click", "text=GLSL fragment shader"), ("wait", 900)]),
+    ("studio-error", "#/studio/scene", [("eval", "localStorage.setItem('renderkit.studio.draft.v2', JSON.stringify({v:2, spec:{scene:{id:'kinetic-type'}, text:{lines:[],headline:'',subline:''}}}))"), ("reload", 0), ("tab", "Review")]),
+    ("studio-reset", "#/studio/scene", [("eval", "localStorage.removeItem('renderkit.studio.draft.v2')"), ("reload", 0)]),
+    ("studio-glsl", "#/studio/scene", [("click", "text=GLSL shader"), ("wait", 900)]),
     ("studio-custom", "#/studio/scene", [("click", "text=Custom code"), ("wait", 1200)]),
     ("studio-blobs", "#/studio/scene", [("click", "text=Liquid Blobs"), ("wait", 900)]),
     ("jobs", "#/jobs", [("wait", 1200)]),
@@ -51,7 +52,7 @@ def run(args):
     out.mkdir(parents=True, exist_ok=True)
     shots = []
     with sync_playwright() as p:
-        browser = p.chromium.launch(executable_path=CHROME, args=["--autoplay-policy=no-user-gesture-required", "--disable-gpu-vsync"])
+        browser = p.chromium.launch(executable_path=CHROME, args=["--autoplay-policy=no-user-gesture-required", "--disable-gpu-vsync", "--enable-unsafe-swiftshader"])
         for size_name in sizes:
             w, h = SIZES[size_name]
             ctx = browser.new_context(viewport={"width": w, "height": h}, device_scale_factor=1, is_mobile=size_name == "mobile", has_touch=size_name == "mobile")

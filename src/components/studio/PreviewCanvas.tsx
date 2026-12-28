@@ -131,10 +131,10 @@ export function PreviewCanvas({ spec, onGlslError, className, bare }: Props) {
       const H = clamp(Math.round((W * bh) / bw / 2) * 2, 180, bh);
       if (scene.width !== W || scene.height !== H) {
         scene.width = temp.width = W; scene.height = temp.height = H;
-        canvas.width = W; canvas.height = H;
         size = { w: W, h: H };
         rendererRef.current?.resize?.(W, H);
       }
+      if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; } // fresh canvas after a remount
       const ctx = canvas.getContext("2d")!;
       if (rendererIdRef.current !== id) {
         rendererRef.current?.dispose?.();

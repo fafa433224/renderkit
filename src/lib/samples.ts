@@ -1,9 +1,9 @@
 import { defaultMusic, defaultSpec, sceneParamDefaultValues, type StudioSpec } from "./spec";
 
-export const GLSL_TEMPLATE = `// RenderKit GLSL fragment shader (GLSL ES 3.00). Uniforms are set every frame:
+export const GLSL_TEMPLATE = `#version 300 es
+// RenderKit GLSL fragment shader (GLSL ES 3.00). Uniforms are set every frame:
 //   u_time (s)  u_resolution (px)  u_progress (0..1)  u_seed (0..1)
 //   u_energy  u_beat  u_cut  u_bass  u_mid  u_high  (0..1, from the rendered mix)
-#version 300 es
 precision highp float;
 uniform float u_time;
 uniform vec2 u_resolution;

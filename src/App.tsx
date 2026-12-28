@@ -60,7 +60,7 @@ export default function App() {
             <div className="flex min-h-dvh flex-col">
               <TopBar route={route} />
               <main id="main" className="flex-1 pb-16 md:pb-0">
-                <ErrorBoundary compact>
+                <ErrorBoundary compact key={`${route.name}:${"id" in route ? route.id || "" : ""}`}>
                   <Suspense fallback={<ViewFallback />}>{view}</Suspense>
                 </ErrorBoundary>
               </main>

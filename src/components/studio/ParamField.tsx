@@ -12,10 +12,11 @@ export function ParamField({ defKey, def, value, onChange, disabled }: {
 }) {
   const id = useId();
   const label = defKey.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase());
-  const help = def.help ? def.help.replace(/\s*\|.*$/, "").trim() : undefined; // options are shown in the select
+  const options = splitOptions(def.help);
+  // for option selects the help is the option list itself — don't repeat it as a hint
+  const help = !options && def.help ? def.help : undefined;
   const min = typeof def.min === "number" ? def.min : undefined;
   const max = typeof def.max === "number" ? def.max : undefined;
-  const options = splitOptions(def.help);
 
   if (def.type === "object") {
     return <ObjectParam id={id} label={label} hint={def.help} value={value} onChange={onChange} disabled={disabled} />;

@@ -88,7 +88,7 @@ export default function ConnectView() {
   const [client, setClient] = useState(CLIENTS[0].id);
   const [rest, setRest] = useState(REST[0].id);
   const [copied, setCopied] = useState<string | null>(null);
-  const [result, setResult] = useState<{ id: string; json: string; ms: number; error?: boolean } | null>(null);
+  const [result, setResult] = useState<{ id: string; json: string; ms: number; error?: boolean; note?: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [toolCount, setToolCount] = useState<number | null>(null);
 
@@ -104,8 +104,18 @@ export default function ConnectView() {
     const t0 = performance.now();
     try {
       const data = await fn();
-      const json = typeof data === "string" ? data : JSON.stringify(data, null, 2);
-      setResult({ id: label, json, ms: Math.round(performance.now() - t0) });
+      // tools/call results carry the payload as a JSON (or text) string in content[0].text — unwrap it
+      const r = data as { result?: { content?: { type?: string; text?: string }[]; isError?: boolean } } | null;
+      let payload: unknown = data;
+      let note: string | undefined;
+      if (r?.result?.content?.[0]?.text !== undefined) {
+        const text = r.result.content[0].text;
+        try { payload = JSON.parse(text); } catch { payload = text; }
+        if (r.result.isError) note = "tool error";
+        if (typeof payload === "string" && id === "manual") note = "manual (plain text)";
+      }
+      const json = typeof payload === "string" ? payload : JSON.stringify(payload, null, 2);
+      setResult({ id: label, json, ms: Math.round(performance.now() - t0), error: r?.result?.isError === true, note });
       if (id === "tools" && data && typeof data === "object" && Array.isArray((data as { tools?: unknown[] }).tools)) setToolCount((data as { tools: unknown[] }).tools.length);
     } catch (e) {
       setResult({ id: label, json: (e as Error).message, ms: Math.round(performance.now() - t0), error: true });
@@ -196,11 +206,11 @@ export default function ConnectView() {
               <div key={`${result.id}-${result.ms}`}>
                 <div className="mb-1.5 flex items-center gap-2 text-[11px]">
                   <Badge tone={result.error ? "err" : "ok"} size="xs" dot>{result.error ? "error" : "200"}</Badge>
-                  <span className="text-ink-3">{result.id}</span>
+                  <span className="text-ink-3">{result.id}{result.note ? ` · ${result.note}` : ""}</span>
                   <span className="ml-auto font-mono text-ink-4 tabular">{result.ms} ms</span>
                 </div>
                 {result.error ? <pre className="whitespace-pre-wrap rounded-lg border border-err/40 bg-err/10 p-3 font-mono text-[11px] text-err">{result.json}</pre>
-                  : <CodeBlock code={result.json} lang="json" copyable maxHeight={320} initialLines={result.id === "Manual" ? 24 : undefined} />}
+                  : <CodeBlock code={result.json} lang={result.note === "manual (plain text)" ? "text" : "json"} copyable maxHeight={320} initialLines={result.id === "Manual" ? 24 : undefined} />}
               </div>
             ) : <div className="flex h-40 items-center justify-center rounded-lg border border-dashed border-line-2 text-xs text-ink-4">Pick a call to see the raw response.</div>}
           </div>

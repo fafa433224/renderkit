@@ -27,9 +27,12 @@ function link(gl: WebGL2RenderingContext, vert: string, frag: string): { prog: W
 }
 
 function build(gl: WebGL2RenderingContext, source: string): { prog: Prog | null; error: string | null; variant: "300 es" | "100 es" | null } {
-  const src = source.trim();
+  let src = source.trim();
   if (!src) return { prog: null, error: "Shader is empty.", variant: null };
-  const hasVersion = /^#\s*version/m.test(src);
+  // ANGLE requires #version on the very first line: move it up if comments precede it.
+  const vdir = /^#\s*version[^\n]*$/m.exec(src);
+  if (vdir && vdir.index !== 0) src = `${vdir[0]}\n${(src.slice(0, vdir.index) + src.slice(vdir.index + vdir[0].length)).replace(/^\s+/, "")}`;
+  const hasVersion = vdir !== null;
   const attempts: { frag: string; vert: string; variant: "300 es" | "100 es" }[] = hasVersion
     ? [{ frag: `${src}\n`, vert: VERT_300, variant: "300 es" }]
     : [{ frag: HEADER_300 + src + "\n", vert: VERT_300, variant: "300 es" }, { frag: `${src}\n`, vert: VERT_100, variant: "100 es" }];

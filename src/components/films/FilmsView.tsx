@@ -184,7 +184,7 @@ function FilmDetail({ filmId, fallback }: { filmId: string; fallback?: FilmRecor
   }, [filmId]);
   useEffect(() => { load(); if (!active) return; const t = window.setInterval(load, 4000); return () => window.clearInterval(t); }, [load, active]);
   useEffect(() => { setFilm(fallback || null); }, [fallback]);
-  if (!film) return <Card>{error ? <EmptyState icon={Film} title="Film not found" description={error} /> : <Skeleton className="h-72 w-full" />}</Card>;
+  if (!film || !film.chapters) return <Card>{error ? <EmptyState icon={Film} title="Film not found" description={error} /> : <Skeleton className="h-72 w-full" />}</Card>;
 
   const seek = (t: number) => { const v = videoRef.current; if (!v) return; v.currentTime = Math.max(0, Math.min(v.duration || film.duration, t)); if (v.paused) v.play().catch(() => undefined); };
   const current = film.chapters.findIndex((c) => time >= c.start && time < c.end);
