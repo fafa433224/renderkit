@@ -352,25 +352,33 @@ async function execOnMachine(env, machineId, cmd, opts = {}) {
 
 async function deleteMachine(env, machineId) {
   if (!machineId) return;
-  const attempt = async () => {
-    const res = await fetch(`${INSTABOX_API_BASE}/machines/${machineId}`, {
-      method: "DELETE",
-      headers: {
-        "X-API-Key": env.INSTABOX_API_KEY,
-        "X-Confirm-Delete": machineId,
-        "Idempotency-Key": crypto.randomUUID(),
-      },
-    });
-    if (!res.ok && res.status !== 404) {
-      throw new Error(`Delete failed (${res.status}): ${await res.text()}`);
+  for (let attemptIdx = 0; attemptIdx < 6; attemptIdx++) {
+    try {
+      const res = await fetch(`${INSTABOX_API_BASE}/machines/${machineId}`, {
+        method: "DELETE",
+        headers: {
+          "X-API-Key": env.INSTABOX_API_KEY,
+          "X-Confirm-Delete": machineId,
+          "Idempotency-Key": crypto.randomUUID(),
+        },
+      });
+      if (res.ok || res.status === 404) {
+        return;
+      }
+      const errText = await res.text();
+      if (res.status === 409 && attemptIdx < 5) {
+        await new Promise((r) => setTimeout(r, 3000));
+        continue;
+      }
+      throw new Error(`Delete failed (${res.status}): ${errText}`);
+    } catch (err) {
+      console.error(`Delete attempt ${attemptIdx + 1} for ${machineId} failed:`, err);
+      if (attemptIdx < 5) {
+        await new Promise((r) => setTimeout(r, 3000));
+      } else {
+        throw err;
+      }
     }
-  };
-  try {
-    await attempt();
-  } catch (err) {
-    console.error("First machine delete failed, retrying once:", err);
-    await new Promise((r) => setTimeout(r, 2000));
-    await attempt();
   }
 }
 
