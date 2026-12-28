@@ -1,1 +1,303 @@
-[]
+[
+  {
+    "id": "film_44101d9b629b",
+    "state": "done",
+    "title": "SIGNAL — A Journey in Ten Movements",
+    "concept": "Ten movements from silence to symphony: every frame, every sound and every word rendered from code by RenderKit.",
+    "aspect": "16:9",
+    "duration": 594.6,
+    "transition": {
+      "type": "fade",
+      "duration": 0.6
+    },
+    "chapters": [
+      {
+        "title": "Overture",
+        "jobId": "job_59109eb9b2fc",
+        "videoUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_59109eb9b2fc.mp4",
+        "posterUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_59109eb9b2fc.jpg",
+        "start": 0,
+        "end": 60,
+        "duration": 60,
+        "scene": "kinetic-type"
+      },
+      {
+        "title": "First Light",
+        "jobId": "job_1e04bc63cd5f",
+        "videoUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_1e04bc63cd5f.mp4",
+        "posterUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_1e04bc63cd5f.jpg",
+        "start": 59.4,
+        "end": 119.4,
+        "duration": 60,
+        "scene": "starfield"
+      },
+      {
+        "title": "The Road",
+        "jobId": "job_efad509d32f5",
+        "videoUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_efad509d32f5.mp4",
+        "posterUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_efad509d32f5.jpg",
+        "start": 118.8,
+        "end": 178.8,
+        "duration": 60,
+        "scene": "sunset-drive"
+      },
+      {
+        "title": "The Deep",
+        "jobId": "job_488ef3e82a01",
+        "videoUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_488ef3e82a01.mp4",
+        "posterUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_488ef3e82a01.jpg",
+        "start": 178.2,
+        "end": 238.2,
+        "duration": 60,
+        "scene": "liquid-blobs"
+      },
+      {
+        "title": "The Grammar",
+        "jobId": "job_0b447891e6c2",
+        "videoUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_0b447891e6c2.mp4",
+        "posterUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_0b447891e6c2.jpg",
+        "start": 237.6,
+        "end": 297.6,
+        "duration": 60,
+        "scene": "typography-card"
+      },
+      {
+        "title": "The Machine",
+        "jobId": "job_90f23b9a3479",
+        "videoUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_90f23b9a3479.mp4",
+        "posterUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_90f23b9a3479.jpg",
+        "start": 297,
+        "end": 357,
+        "duration": 60,
+        "scene": "circuit-flow"
+      },
+      {
+        "title": "The Land",
+        "jobId": "job_0d9df4ddaf98",
+        "videoUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_0d9df4ddaf98.mp4",
+        "posterUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_0d9df4ddaf98.jpg",
+        "start": 356.4,
+        "end": 416.4,
+        "duration": 60,
+        "scene": "topography"
+      },
+      {
+        "title": "The Ghost",
+        "jobId": "job_47658c403dd2",
+        "videoUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_47658c403dd2.mp4",
+        "posterUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_47658c403dd2.jpg",
+        "start": 415.8,
+        "end": 475.8,
+        "duration": 60,
+        "scene": "matrix-rain"
+      },
+      {
+        "title": "The Storm",
+        "jobId": "job_754c50019a0d",
+        "videoUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_754c50019a0d.mp4",
+        "posterUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_754c50019a0d.jpg",
+        "start": 475.2,
+        "end": 535.2,
+        "duration": 60,
+        "scene": "spectrum-ring"
+      },
+      {
+        "title": "Return",
+        "jobId": "job_9dce76e4606d",
+        "videoUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_9dce76e4606d.mp4",
+        "posterUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_9dce76e4606d.jpg",
+        "start": 534.6,
+        "end": 594.6,
+        "duration": 60,
+        "scene": "bokeh"
+      }
+    ],
+    "stitchJobId": "job_cb759122a1d8",
+    "result": {
+      "videoUrl": "https://renderkit.neuronbeyond.workers.dev/v/job_cb759122a1d8/index.m3u8",
+      "posterUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.jpg",
+      "bytes": 262780678,
+      "releaseUrl": "https://github.com/fafa433224/renderkit/releases/tag/videos-v2",
+      "galleryUrl": "https://fafa433224.github.io/renderkit/",
+      "hls": {
+        "playlist": "https://renderkit.neuronbeyond.workers.dev/v/job_cb759122a1d8/index.m3u8",
+        "targetDuration": 26,
+        "segments": [
+          {
+            "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.seg_000.ts",
+            "duration": 24.4,
+            "bytes": 5524004
+          },
+          {
+            "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.seg_001.ts",
+            "duration": 16.667,
+            "bytes": 4432100
+          },
+          {
+            "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.seg_002.ts",
+            "duration": 24.7,
+            "bytes": 8526552
+          },
+          {
+            "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.seg_003.ts",
+            "duration": 14.867,
+            "bytes": 9091680
+          },
+          {
+            "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.seg_004.ts",
+            "duration": 25.167,
+            "bytes": 16630856
+          },
+          {
+            "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.seg_005.ts",
+            "duration": 21,
+            "bytes": 11958492
+          },
+          {
+            "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.seg_006.ts",
+            "duration": 16.667,
+            "bytes": 7108844
+          },
+          {
+            "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.seg_007.ts",
+            "duration": 23.667,
+            "bytes": 9995584
+          },
+          {
+            "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.seg_008.ts",
+            "duration": 13.067,
+            "bytes": 5455008
+          },
+          {
+            "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.seg_009.ts",
+            "duration": 23.1,
+            "bytes": 7166748
+          },
+          {
+            "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.seg_010.ts",
+            "duration": 16.8,
+            "bytes": 5491104
+          },
+          {
+            "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.seg_011.ts",
+            "duration": 26,
+            "bytes": 7814032
+          },
+          {
+            "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.seg_012.ts",
+            "duration": 16.667,
+            "bytes": 4560316
+          },
+          {
+            "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.seg_013.ts",
+            "duration": 25,
+            "bytes": 6846584
+          },
+          {
+            "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.seg_014.ts",
+            "duration": 16.267,
+            "bytes": 5134092
+          },
+          {
+            "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.seg_015.ts",
+            "duration": 16.667,
+            "bytes": 7479392
+          },
+          {
+            "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.seg_016.ts",
+            "duration": 24.633,
+            "bytes": 11176036
+          },
+          {
+            "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.seg_017.ts",
+            "duration": 16.667,
+            "bytes": 8109756
+          },
+          {
+            "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.seg_018.ts",
+            "duration": 25,
+            "bytes": 13252872
+          },
+          {
+            "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.seg_019.ts",
+            "duration": 16.667,
+            "bytes": 9387028
+          },
+          {
+            "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.seg_020.ts",
+            "duration": 19.267,
+            "bytes": 12148560
+          },
+          {
+            "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.seg_021.ts",
+            "duration": 20.167,
+            "bytes": 16087160
+          },
+          {
+            "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.seg_022.ts",
+            "duration": 17.767,
+            "bytes": 14128764
+          },
+          {
+            "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.seg_023.ts",
+            "duration": 22.833,
+            "bytes": 15030600
+          },
+          {
+            "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.seg_024.ts",
+            "duration": 23.6,
+            "bytes": 9503400
+          },
+          {
+            "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.seg_025.ts",
+            "duration": 16.667,
+            "bytes": 6682084
+          },
+          {
+            "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.seg_026.ts",
+            "duration": 23.033,
+            "bytes": 10459756
+          },
+          {
+            "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.seg_027.ts",
+            "duration": 13.2,
+            "bytes": 6301760
+          },
+          {
+            "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.seg_028.ts",
+            "duration": 20.4,
+            "bytes": 9326680
+          },
+          {
+            "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.seg_029.ts",
+            "duration": 14,
+            "bytes": 6185576
+          }
+        ]
+      },
+      "mp4Parts": [
+        {
+          "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.part_00.bin",
+          "bytes": 94371840
+        },
+        {
+          "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.part_01.bin",
+          "bytes": 94371840
+        },
+        {
+          "url": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_cb759122a1d8.part_02.bin",
+          "bytes": 74036998
+        }
+      ]
+    },
+    "createdAt": "2026-12-28T22:20:58.022Z",
+    "tags": [
+      "showcase",
+      "renderkit",
+      "procedural",
+      "supercollider",
+      "kokoro"
+    ],
+    "warnings": []
+  }
+]
