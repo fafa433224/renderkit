@@ -562,7 +562,7 @@ async function runJob(env, jobId, payload, warnings) {
       }),
     });
     const machine = await createRes.json();
-    machineId = machine.id || machine.machineId;
+    machineId = machine.machineId || machine.machine?.id || machine.id;
     await waitForMachineRunning(env, machineId);
 
     await setJobState(env, jobId, { state: "uploading", machineId });
