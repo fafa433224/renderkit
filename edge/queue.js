@@ -58,6 +58,16 @@ function isTransient(err) {
   return err instanceof InstaBoxError && (err.code === "network_error" || err.code === "host_unavailable" || err.status >= 500 && err.code !== "no_capacity");
 }
 
+/** What InstaBox currently has (for diagnosing vanished sandboxes). */
+async function machineSnapshot(ib, mid) {
+  try {
+    const list = await ib.listMachines();
+    return { at: nowIso(), expected: mid || null, machines: list.map((m) => ({ id: m.id, state: m.state, created: m.createdAt || m.created_at || null, meta: m.metadata || null, deleteAfter: m.deleteAfterSeconds ?? null, autoSuspend: m.autoSuspendedAt || null, abuse: m.abuseLock ? String(m.abuseLock.cooldownReason || m.abuseLock.reason || "locked") : null })) };
+  } catch (err) {
+    return { at: nowIso(), error: err.message };
+  }
+}
+
 /** The sandbox disappeared under a running job (quota race, platform restart): start over with a fresh machine. */
 function machineVanished(err) {
   return err instanceof InstaBoxError && (err.code === "not_found" || err.code === "machine_not_found" || err.code === "machine_not_running");
@@ -752,6 +762,7 @@ export class RenderKitQueue {
     } catch (err) {
       if (machineVanished(err) && (job.machineLostRetries || 0) < 2) {
         job.machineLostRetries = (job.machineLostRetries || 0) + 1;
+        job.vanishLog = [...(job.vanishLog || []), await machineSnapshot(this.ib, mid)];
         job.machineId = null;
         job.state = "creating";
         job.stage = "machine";
@@ -767,7 +778,8 @@ export class RenderKitQueue {
         this.putJob(job);
         return this.schedule(8000);
       }
-      return this.failJob(job, { code: err.code || "render_error", message: err.message, ...(err.log ? { log: err.log } : {}) }, active);
+      const detail = machineVanished(err) || err.code === "machine_not_running" ? await machineSnapshot(this.ib, mid) : undefined;
+      return this.failJob(job, { code: err.code || "render_error", message: err.message, ...(err.log ? { log: err.log } : {}), ...(detail ? { detail } : {}) }, active);
     }
   }
 
@@ -852,7 +864,7 @@ export class RenderKitQueue {
     const code = error.code || "failed";
     if (!alreadyMarked) {
       job.state = code === "timeout" ? "timeout" : code === "cancelled" ? "cancelled" : "failed";
-      job.error = { code, message: truncate(error.message || "Job failed.", 1200), ...(error.log ? { log: truncate(String(error.log), 6000) } : {}) };
+      job.error = { code, message: truncate(error.message || "Job failed.", 1200), ...(error.log ? { log: truncate(String(error.log), 6000) } : {}), ...(error.detail ? { detail: error.detail } : {}), ...(job.vanishLog ? { vanishLog: job.vanishLog } : {}) };
       job.finishedAt = nowIso();
       job.stage = null;
     }
