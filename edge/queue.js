@@ -1014,6 +1014,28 @@ export class RenderKitQueue {
       return;
     }
     const idx = film.chapterJobs.findIndex((c) => c.id === job.id);
+    // Transient farm errors (quota, capacity, provisioning) requeue the chapter instead of failing the film.
+    const TRANSIENT = new Set(["quota_exceeded", "no_capacity", "create_failed", "provision_failed", "provision_timeout", "machine_lost", "runtime_upload_failed", "network_error"]);
+    if (job.state === "failed" && film.state !== "failed" && TRANSIENT.has(job.error?.code) && (job.filmRetries || 0) < 2) {
+      const why = job.error?.code || "a transient error";
+      job.filmRetries = (job.filmRetries || 0) + 1;
+      job.state = "queued";
+      job.error = null;
+      job.finishedAt = null;
+      job.machineId = null;
+      job.stage = "queued";
+      job.worker = { stage: "machine", msg: `retrying chapter after ${why} (${job.filmRetries})` };
+      job.capacityRetries = 0;
+      job.quotaCleanup = false;
+      this.putJob(job);
+      const q = await this.getQueue();
+      q.unshift(job.id);
+      await this.ctx.storage.put("queue", q);
+      if (idx >= 0) film.chapterJobs[idx] = { ...film.chapterJobs[idx], state: "queued", progress: 1, error: null };
+      this.putFilm(film);
+      await this.schedule(1500);
+      return;
+    }
     if (idx >= 0) film.chapterJobs[idx] = { ...film.chapterJobs[idx], state: job.state, progress: 0, error: job.error || null };
     if (film.state !== "failed") {
       film.state = "failed";
