@@ -1026,7 +1026,8 @@ export class RenderKitQueue {
           }
           if (!url || !allowedClipUrl(url)) {
             film.state = "failed";
-            film.error = { code: "clip_unavailable", message: `Segment ${i + 1}: no usable video. Clips must reference a finished RenderKit job (jobId) or an https URL on github.com / githubusercontent.com / github.io / workers.dev.` };
+            const srcNow = seg.jobId ? this.getJob(seg.jobId) : null;
+            film.error = { code: "clip_unavailable", message: `Segment ${i + 1} (${seg.name || "unnamed"}): no usable video. Clips must reference a finished RenderKit job (jobId) or an https URL on github.com / githubusercontent.com / github.io / workers.dev.`, detail: { kind: seg.kind, jobId: seg.jobId || null, videoUrl: seg.videoUrl || null, jobState: srcNow?.state || null, jobResult: !!srcNow?.result?.videoUrl, urlTried: url || null } };
             film.finishedAt = nowIso();
             this.putFilm(film);
             return;
