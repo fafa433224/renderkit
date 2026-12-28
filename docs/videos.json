@@ -1,5 +1,27 @@
 [
   {
+    "id": "job_12ba15e90d65",
+    "title": "v2 smoke plain",
+    "concept": "Procedural audiovisual render",
+    "aspect": "16:9",
+    "width": 640,
+    "height": 360,
+    "fps": 24,
+    "duration": 4,
+    "videoUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_12ba15e90d65.mp4",
+    "posterUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_12ba15e90d65.jpg",
+    "createdAt": "2026-12-28T17:15:09.559Z",
+    "tags": [],
+    "scene": "bokeh",
+    "musicStyle": "ambient",
+    "hasVoiceover": false,
+    "version": "v2",
+    "filmId": null,
+    "chapter": null,
+    "renderSeconds": null,
+    "output": "mp4"
+  },
+  {
     "id": "job_2d68ce410c6b",
     "title": "v2 smoke plain",
     "concept": "Procedural audiovisual render",
