@@ -58,10 +58,21 @@ const DERIVED = [
   { name: "ultrawide", src: "jellyfish", dur: 9, w: 840, h: 360, vf: "[0:v]scale=840:360:force_original_aspect_ratio=increase,crop=840:360" },
 ];
 
+/** Run ffmpeg quietly; deletes a half-written output when it fails. */
 const ffmpeg = (args) => {
-  try { spawnSync("ffmpeg", ["-v", "error", "-y", ...args], { stdio: "ignore", timeout: 120000 }); return true; } catch { return false; }
+  try {
+    const r = spawnSync("ffmpeg", ["-v", "error", "-y", ...args], { stdio: "ignore", timeout: 120000 });
+    const out = args[args.length - 1];
+    if (r.status !== 0 && typeof out === "string") { try { fs.unlinkSync(out); } catch {} return false; }
+    return r.status === 0;
+  } catch { return false; }
 };
-const ffprobeOk = (file) => fs.existsSync(file) && fs.statSync(file).size > 1000;
+/** A media file is usable when ffprobe parses it (size alone misses corrupt partial files). */
+const ffprobeOk = (file) => {
+  if (!fs.existsSync(file) || fs.statSync(file).size < 1000) return false;
+  try { return spawnSync("ffprobe", ["-v", "error", file], { stdio: "ignore", timeout: 20000 }).status === 0; } catch { return false; }
+};
+const posterOk = (file) => fs.existsSync(file) && fs.statSync(file).size > 500;
 
 async function download(url, file) {
   const ctrl = new AbortController();
@@ -88,17 +99,19 @@ async function ensureSamples() {
     ok = (await download(s.url, file)) && ok;
   }
   if (!ok) console.warn("[mock] sample download unavailable; videos/posters may be missing");
-  if (!fs.existsSync(path.join(SAMPLE_DIR, "bigbuckbunny.mp4")) || !spawnSync("ffmpeg", ["-version"]).stdout) return;
+  if (!ffprobeOk(path.join(SAMPLE_DIR, "bigbuckbunny.mp4")) || spawnSync("ffmpeg", ["-version"]).status !== 0) return;
   for (const d of DERIVED) {
     const file = path.join(SAMPLE_DIR, `${d.name}.mp4`);
     if (ffprobeOk(file)) continue;
     ffmpeg(["-i", path.join(SAMPLE_DIR, `${d.src}.mp4`), "-filter_complex", d.vf, "-t", String(d.dur), "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-an", "-movflags", "+faststart", file]);
   }
   for (const d of [...SAMPLES, ...DERIVED]) {
-    for (const [tag, ss, w] of [["poster", 2, 640], ["poster2", 6, 320]]) {
+    const mp4 = path.join(SAMPLE_DIR, `${d.name}.mp4`);
+    if (!ffprobeOk(mp4)) continue;
+    for (const [tag, ss, w] of [["poster", 2, 640], ["poster2", 5, 320]]) {
       const out = path.join(SAMPLE_DIR, `${d.name}-${tag}.jpg`);
-      if (fs.existsSync(out)) continue;
-      ffmpeg(["-ss", String(ss), "-i", path.join(SAMPLE_DIR, `${d.name}.mp4`), "-frames:v", "1", "-vf", `scale=${w}:-2,format=yuvj420p`, out]);
+      if (posterOk(out)) continue;
+      ffmpeg(["-ss", String(Math.min(ss, d.dur - 1)), "-i", mp4, "-frames:v", "1", "-update", "1", "-vf", `scale=${w}:-2,format=yuvj420p`, out]);
     }
   }
 }
