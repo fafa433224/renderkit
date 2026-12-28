@@ -1,5 +1,16 @@
 [
   {
+    "id": "job_0217cc73cc01",
+    "title": "RenderKit v1 — Pure Compute Cinema",
+    "concept": "Compute a 3D raymarched acoustic world from a single HTTP link with zero prebuilt assets.",
+    "aspect": "16:9",
+    "width": 1280,
+    "height": 720,
+    "duration": 12,
+    "videoUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v1/job_0217cc73cc01.mp4",
+    "createdAt": "2026-12-28T10:35:00.143Z"
+  },
+  {
     "id": "job_306f4ffd6fa4",
     "title": "RenderKit Genesis Pulse",
     "concept": "Real-time GLSL wave interference synchronized with SuperCollider NRT and Kokoro voiceover.",
