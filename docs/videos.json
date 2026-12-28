@@ -1,7 +1,18 @@
 [
   {
+    "id": "job_58f72e36620b",
+    "title": "RenderKit E2E Health Check 2026-12-28",
+    "concept": "Live end-to-end verification of GLSL video, SuperCollider NRT audio, and Kokoro voiceover.",
+    "aspect": "16:9",
+    "width": 640,
+    "height": 360,
+    "duration": 3,
+    "videoUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v1/job_58f72e36620b.mp4",
+    "createdAt": "2026-12-28T10:45:09.736Z"
+  },
+  {
     "id": "job_0217cc73cc01",
-    "title": "RenderKit v1 — Pure Compute Cinema",
+    "title": "RenderKit v1 â Pure Compute Cinema",
     "concept": "Compute a 3D raymarched acoustic world from a single HTTP link with zero prebuilt assets.",
     "aspect": "16:9",
     "width": 1280,
