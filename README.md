@@ -165,7 +165,7 @@ Live lists come from `GET /api/capabilities` (and `get_capabilities`). Current c
 | `creating` | `POST /v1/machines` on InstaBox (idempotency key per job); transient capacity errors retry up to 20 times. |
 | `provisioning` | Waits for `runtime.ready`, takes an activity lease, writes `/data/job/payload.json`, uploads the runtime tarball, extracts it, links `node_modules`, runs `run.sh preflight` once per 6 h (capabilities, Chrome WebGL probe), then launches `run.sh render` detached. |
 | `rendering` | Polls `/data/job/progress.json` + `/data/job/exit` (stages: audio, voice, frames, encode); on exit ≠ 0 the `run.log` tail is attached to the error. |
-| `publishing` | `stat`s the output, uploads `out.mp4` (or mp3/wav) and `poster.jpg` to the GitHub release (`RELEASE_TAG`, default `videos-v2`), then prepends the entry to `docs/videos.json`. |
+| `publishing` | `stat`s the output, uploads `out.mp4` (or mp3/wav) and `poster.jpg` to the GitHub release (`RELEASE_TAG`, default `videos-v2`) — files above 16 MiB stream as retried ranged chunks — then prepends the entry to `docs/videos.json`. Outputs above ~95 MiB (Cloudflare moves at most 100 MiB per request) publish as an HLS stream (`/v/{id}/index.m3u8`, segments proxied with CORS) plus exact byte parts (`cat id.part_*.bin > id.mp4`). |
 | `cleanup` | Deletes the machine, charges the daily machine-minute budget, records throughput, continues the film (next chapter / stitch). |
 | `done` · `failed` · `timeout` · `cancelled` | Terminal. `failed`/`timeout` jobs can be `POST /jobs/{id}/retry` (submits a new job with the same spec). |
 

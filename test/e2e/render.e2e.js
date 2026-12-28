@@ -261,7 +261,20 @@ async function repoFile(p) {
 async function fetchBytes(url) {
   const res = await fetch(url);
   const bytes = Buffer.from(await res.arrayBuffer());
-  return { status: res.status, type: res.headers.get("content-type") || "", bytes };
+  return { status: res.status, type: res.headers.get("content-type") || "", headers: Object.fromEntries(res.headers), bytes, text: bytes.toString("utf8") };
+}
+
+/** The MP4 bytes behind a published result: the asset itself, or its byte parts joined (large outputs). */
+async function mediaBytes(result) {
+  if (!result.hls) return (await fetchBytes(result.videoUrl)).bytes;
+  const parts = [];
+  for (const p of result.mp4Parts) {
+    const r = await fetchBytes(p.url);
+    assert.equal(r.status, 200, `part ${p.url} resolves`);
+    assert.equal(r.bytes.length, p.bytes, "part.bytes is the real size");
+    parts.push(r.bytes);
+  }
+  return Buffer.concat(parts);
 }
 
 function tailFile(p, n = 60) {
@@ -315,23 +328,48 @@ const tiny = (title, over = {}) => ({ scene: "bokeh", title, duration: 3, width:
 
 /** The published artifacts of a finished render: release asset (MP4 bytes == stat()ed size), poster, URLs. */
 async function assertPublished(job, { minBytes = 1000 } = {}) {
-  const { videoUrl, posterUrl, releaseUrl, bytes, durationSec } = job.result;
-  assert.match(videoUrl, new RegExp(`^http://127\\.0\\.0\\.1:\\d+/ghasset/${job.id}\\.mp4$`), "videoUrl points at the release asset");
-  const video = await fetchBytes(videoUrl);
-  assert.equal(video.status, 200, "videoUrl resolves");
-  assert.equal(video.type, "video/mp4");
-  assert.equal(bytes, video.bytes.length, "result.bytes is the real asset size");
-  assert.ok(video.bytes.length >= minBytes, "asset is not empty");
-  assert.equal(video.bytes.subarray(4, 8).toString("latin1"), "ftyp", "MP4 box structure");
-  assert.ok(typeof durationSec === "number" && Math.abs(durationSec - job.duration) < 0.2, `result.durationSec ≈ ${job.duration} (${durationSec})`);
-  assert.equal(releaseUrl, `https://github.example/${REPO}/releases/tag/${RELEASE_TAG}`);
+  const { videoUrl, posterUrl, releaseUrl, bytes, durationSec, hls } = job.result;
   assert.ok(posterUrl, "a poster was uploaded");
-  assert.match(posterUrl, new RegExp(`/ghasset/${job.id}\\.jpg$`));
+  assert.match(posterUrl, new RegExp(`/ghasset/${job.id}\.jpg$`));
   const poster = await fetchBytes(posterUrl);
   assert.equal(poster.status, 200, "posterUrl resolves");
   assert.equal(poster.type, "image/jpeg");
   assert.ok(poster.bytes.length > 500, "poster has content");
   assert.equal(poster.bytes.readUInt16BE(0), 0xffd8, "JPEG SOI marker");
+  assert.ok(typeof durationSec === "number" && Math.abs(durationSec - job.duration) < 0.2, `result.durationSec ≈ ${job.duration} (${durationSec})`);
+  assert.equal(releaseUrl, `https://github.example/${REPO}/releases/tag/${RELEASE_TAG}`);
+  let video;
+  if (hls) {
+    // Large output (MAX_DIRECT_UPLOAD_BYTES forced low): HLS stream served by the Worker + exact byte parts on the release.
+    assert.match(videoUrl, new RegExp(`^${base}/v/${job.id}/index\.m3u8$`), "videoUrl is the Worker-served playlist");
+    assert.ok(hls.segments.length >= 1 && hls.targetDuration >= 1, "segment list with a target duration");
+    assert.equal(job.publishedVia, "do-hls");
+    const playlist = await fetchBytes(videoUrl);
+    assert.equal(playlist.status, 200, "playlist resolves");
+    assert.match(playlist.type, /mpegurl/);
+    assert.equal(playlist.headers["access-control-allow-origin"], "*", "playlist is CORS-readable");
+    assert.match(playlist.text, /#EXT-X-PLAYLIST-TYPE:VOD/);
+    assert.equal((playlist.text.match(/#EXTINF:/g) || []).length, hls.segments.length, "one #EXTINF per segment");
+    const first = await fetchBytes(`${base}/v/${job.id}/seg_000.ts`);
+    assert.equal(first.status, 200, "segment proxied by the Worker");
+    assert.equal(first.type, "video/mp2t");
+    assert.equal(first.headers["access-control-allow-origin"], "*", "segments are CORS-readable (hls.js)");
+    assert.ok(first.bytes.length > 1000 && first.bytes.length === hls.segments[0].bytes, "segment bytes == bytes recorded");
+    assert.equal((await fetchBytes(`${base}/v/${job.id}/seg_999.ts`)).status, 404, "unknown segment → 404");
+    const ranged = await fetch(`${base}/v/${job.id}/seg_000.ts`, { headers: { Range: "bytes=0-99" } });
+    assert.ok([200, 206].includes(ranged.status), "range requests pass through");
+    video = { bytes: await mediaBytes(job.result) };
+    assert.equal(video.bytes.length, bytes, "parts joined == result.bytes");
+    assert.ok(job.result.mp4Parts.every((p) => p.bytes <= 95 * 1024 * 1024 && /ghasset\/.*\.bin$/.test(p.url)), "each part under the request cap and on the release");
+  } else {
+    assert.match(videoUrl, new RegExp(`^http://127\.0\.0\.1:\\d+/ghasset/${job.id}\\.mp4$`), "videoUrl points at the release asset");
+    video = await fetchBytes(videoUrl);
+    assert.equal(video.status, 200, "videoUrl resolves");
+    assert.equal(video.type, "video/mp4");
+    assert.equal(bytes, video.bytes.length, "result.bytes is the real asset size");
+  }
+  assert.ok(video.bytes.length >= minBytes, "asset is not empty");
+  assert.equal(video.bytes.subarray(4, 8).toString("latin1"), "ftyp", "MP4 box structure");
   const mp4File = path.join(OUT, `${job.id}.mp4`);
   fs.writeFileSync(mp4File, video.bytes);
   return { mp4File, ...probe(mp4File) };
@@ -397,8 +435,9 @@ describe("RenderKit v2 end to end (wrangler dev --local + instabox-mock)", () =>
       JOBS_PER_DAY_PER_IP: "200",
       // lower it to force every asset through the ranged / FixedLengthStream upload path
       BIG_ASSET_BYTES: process.env.BIG_ASSET_BYTES || "16777216",
-      // force every output through the Worker-side upload handoff: MAX_DIRECT_UPLOAD_BYTES=1000
+      // force every output to publish as HLS + byte parts: MAX_DIRECT_UPLOAD_BYTES=1000
       ...(process.env.MAX_DIRECT_UPLOAD_BYTES ? { MAX_DIRECT_UPLOAD_BYTES: process.env.MAX_DIRECT_UPLOAD_BYTES } : {}),
+      PUBLIC_ORIGIN: `http://127.0.0.1:${workerPort}`,
     };
     const varArgs = Object.entries(vars).flatMap(([k, v]) => ["--var", `${k}:${v}`]);
     workerProc = start(
@@ -590,7 +629,7 @@ describe("RenderKit v2 end to end (wrangler dev --local + instabox-mock)", () =>
     assert.equal(done.runtime.hash, health.runtimeHash, "the job ran the current bundle");
     assert.equal(done.runtime.version, health.runtimeVersion);
     assert.ok(done.elapsedSec > 0);
-    assert.ok(["do", "do-ranged", "worker"].includes(done.publishedVia), `publishedVia ${done.publishedVia}`);
+    assert.ok(["do", "do-ranged", "do-hls"].includes(done.publishedVia), `publishedVia ${done.publishedVia}`);
     for (const k of ["frames", "fps", "durationSec", "sizeBytes", "outputExt", "totalMs", "msPerFrame", "pages"]) assert.ok(done.stats && k in done.stats, `stats.${k}`);
     assert.equal(done.stats.frames, 45, "3 s × 15 fps");
     assert.equal(done.stats.fps, 15);
@@ -615,7 +654,9 @@ describe("RenderKit v2 end to end (wrangler dev --local + instabox-mock)", () =>
     assert.equal(videos[0].output, "mp4");
     const state = await mockState();
     const assets = state.assets.map((a) => a.name);
-    assert.ok(assets.includes(`${done.id}.mp4`) && assets.includes(`${done.id}.jpg`), `release assets ${JSON.stringify(assets)}`);
+    assert.ok(assets.includes(`${done.id}.jpg`), `release assets ${JSON.stringify(assets)}`);
+    if (done.result.hls) assert.ok(assets.includes(`${done.id}.seg_000.ts`) && assets.includes(`${done.id}.part_00.bin`), `HLS assets ${JSON.stringify(assets)}`);
+    else assert.ok(assets.includes(`${done.id}.mp4`), `release assets ${JSON.stringify(assets)}`);
     const release = Object.values(state.releases).flat().find((r) => r.tag_name === RELEASE_TAG);
     assert.ok(release, "the videos-v2 release exists");
     assert.deepEqual(liveMachines(state), [], "the machine was deleted after cleanup");
@@ -685,12 +726,8 @@ describe("RenderKit v2 end to end (wrangler dev --local + instabox-mock)", () =>
     assert.equal(stitch.result.videoUrl, film.result.videoUrl);
 
     assert.ok(film.result?.videoUrl && film.result.releaseUrl);
-    const video = await fetchBytes(film.result.videoUrl);
-    assert.equal(video.status, 200);
-    assert.equal(video.type, "video/mp4");
-    assert.ok(video.bytes.length > 1000);
     const file = path.join(OUT, `${film.id}.mp4`);
-    fs.writeFileSync(file, video.bytes);
+    fs.writeFileSync(file, await mediaBytes(film.result));
     if (bins.ffprobe) assertVideoStream(probe(file).info, { width: 640, height: 360, fps: 15, duration: 4, tolerance: 0.3, label: "stitched film" });
 
     const films = JSON.parse(await repoFile("docs/films.json"));
@@ -719,7 +756,9 @@ describe("RenderKit v2 end to end (wrangler dev --local + instabox-mock)", () =>
     assert.equal(bad.json.error.detail.jobId, "job_nope0000000");
     assert.equal(bad.json.error.detail.jobState, null);
 
-    const res = await api("POST", "/api/films", { title: "E2E clip film", transition: { type: "fade", duration: 0.5 }, segments: [{ name: "by job", jobId: a.jobId }, { name: "by url", videoUrl: b.videoUrl, duration: 2 }] });
+    // A chapter published as HLS (forced large-output mode) is a playlist URL: reference it by jobId (its byte parts are reassembled).
+    const second = /\.m3u8([?#]|$)/.test(b.videoUrl) ? { jobId: b.jobId } : { videoUrl: b.videoUrl, duration: 2 };
+    const res = await api("POST", "/api/films", { title: "E2E clip film", transition: { type: "fade", duration: 0.5 }, segments: [{ name: "by job", jobId: a.jobId }, { name: "second", ...second }] });
     assert.equal(res.status, 202, res.text);
     let film = res.json;
     assert.equal(film.state, "stitching", "nothing to render: the stitch is queued immediately");
@@ -745,10 +784,8 @@ describe("RenderKit v2 end to end (wrangler dev --local + instabox-mock)", () =>
     assert.equal(stitch.state, "done");
     assert.equal(stitch.stats.segments, 2);
     assert.equal(stitch.result.videoUrl, film.result.videoUrl);
-    const video = await fetchBytes(film.result.videoUrl);
-    assert.equal(video.status, 200);
     const file = path.join(OUT, `${film.id}.mp4`);
-    fs.writeFileSync(file, video.bytes);
+    fs.writeFileSync(file, await mediaBytes(film.result));
     if (bins.ffprobe) assertVideoStream(probe(file).info, { width: 640, height: 360, fps: 15, duration: a.duration + 1.5, tolerance: 0.3, label: "clip-only film" });
     const jobs = (await api("GET", "/api/jobs?limit=50")).json.jobs.filter((j) => j.filmId === film.id);
     assert.equal(jobs.length, 1, "a clip-only film runs exactly one job: the stitch");

@@ -143,6 +143,9 @@ export interface JobResult {
   galleryUrl: string;
   audioUrl?: string;
   captions?: { text: string; start: number; end: number }[];
+  /** Large outputs: videoUrl is the HLS playlist; mp4Parts are the byte parts of the original MP4. */
+  hls?: HlsInfo;
+  mp4Parts?: BytePart[];
 }
 
 export interface JobStats {
@@ -213,7 +216,8 @@ export interface FilmRecord {
   chapters: FilmChapter[];
   chapterJobs: { id: string; title: string; state: JobState; progress: number }[];
   stitchJobId: string | null;
-  result: { videoUrl: string; posterUrl: string | null; bytes: number; releaseUrl: string; galleryUrl: string } | null;
+  /** videoUrl is an HLS playlist (.m3u8) for large films; mp4Parts are the byte parts of the original MP4. */
+  result: { videoUrl: string; posterUrl: string | null; bytes: number; releaseUrl: string; galleryUrl: string; hls?: HlsInfo; mp4Parts?: BytePart[] } | null;
   error: { code: string; message: string } | null;
   createdAt: string;
   finishedAt: string | null;
@@ -268,6 +272,21 @@ export interface Health {
   links: Record<string, string>;
 }
 
+export interface HlsSegment {
+  url: string;
+  duration: number;
+  bytes: number;
+}
+export interface HlsInfo {
+  playlist: string;
+  targetDuration: number;
+  segments: HlsSegment[];
+}
+export interface BytePart {
+  url: string;
+  bytes: number;
+}
+
 export interface VideoEntry {
   id: string;
   title: string;
@@ -280,6 +299,8 @@ export interface VideoEntry {
   videoUrl: string;
   posterUrl?: string | null;
   audioUrl?: string;
+  hls?: { playlist: string; segments: number; targetDuration: number } | null;
+  mp4Parts?: BytePart[];
   createdAt: string;
   tags?: string[];
   scene?: string | null;

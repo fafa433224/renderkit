@@ -10,7 +10,7 @@ import { navigate } from "../../lib/router";
 import { useStudio } from "../../lib/studio";
 import { sceneParamDefaults, useCapabilities } from "../../lib/capabilities";
 import { cn } from "../../lib/cn";
-import { Button, ButtonLink, CodeBlock, EmptyState, ProgressBar, Skeleton, StateBadge, Badge, Tabs } from "../ui";
+import { Button, ButtonLink, CodeBlock, EmptyState, MediaVideo, PartDownloads, ProgressBar, Skeleton, StateBadge, Badge, Tabs } from "../ui";
 
 type Filter = "all" | "active" | "done" | "failed";
 
@@ -236,12 +236,15 @@ function JobDetail({ id, fallback }: { id: string; fallback?: JobRecord }) {
         {job.result && (
           <div className="space-y-3">
             {job.output === "mp4" ? (
-              <video key={job.result.videoUrl} controls preload="metadata" poster={job.result.posterUrl ?? undefined} src={job.result.videoUrl} className="aspect-video w-full rounded-lg border border-line bg-black" aria-label={`${job.title} result video`} />
+              <>
+                <MediaVideo key={job.result.videoUrl} controls preload="metadata" poster={job.result.posterUrl ?? undefined} src={job.result.videoUrl} className="aspect-video w-full rounded-lg border border-line bg-black" aria-label={`${job.title} result video`} />
+                {job.result.mp4Parts?.length ? <PartDownloads id={job.id} parts={job.result.mp4Parts} /> : null}
+              </>
             ) : (
               <audio controls preload="metadata" src={job.result.audioUrl || job.result.videoUrl} className="w-full" aria-label={`${job.title} result audio`} />
             )}
             <div className="flex flex-wrap items-center gap-2">
-              <ButtonLink size="xs" variant="primary" icon={Download} href={job.result.videoUrl} download target="_blank" rel="noreferrer">Download {job.result.bytes ? nativeBytes(job.result.bytes) : ""}</ButtonLink>
+              <ButtonLink size="xs" variant="primary" icon={Download} href={job.result.mp4Parts?.length ? job.result.mp4Parts[0].url : job.result.videoUrl} download={job.result.mp4Parts?.length ? undefined : true} target={job.result.mp4Parts?.length ? "_blank" : undefined} rel="noreferrer">Download {job.result.mp4Parts?.length ? `(${job.result.mp4Parts.length} parts) ` : ""}{job.result.bytes ? nativeBytes(job.result.bytes) : ""}</ButtonLink>
               <Button size="xs" icon={Copy} onClick={() => copy(job.result?.videoUrl || "", "Video link")}>Copy link</Button>
               {job.result.galleryUrl && <ButtonLink size="xs" variant="ghost" icon={ExternalLink} href={job.result.galleryUrl} target="_blank" rel="noreferrer">Gallery</ButtonLink>}
               {job.result.releaseUrl && <Button size="xs" variant="ghost" icon={ExternalLink} onClick={() => job.result?.releaseUrl && window.open(job.result.releaseUrl, "_blank", "noreferrer")}>Release</Button>}

@@ -7,7 +7,7 @@ import { useToast } from "../../lib/toast";
 import { copyText } from "../../lib/copy";
 import { navigate } from "../../lib/router";
 import { cn } from "../../lib/cn";
-import { Badge, Button, ButtonLink, Card, EmptyState, FilmStateBadge, Modal, SegmentedControl, Skeleton, TextInput } from "../ui";
+import { Badge, Button, ButtonLink, Card, EmptyState, FilmStateBadge, MediaVideo, PartDownloads, Modal, SegmentedControl, Skeleton, TextInput } from "../ui";
 
 const MCP_URL = "https://renderkit.neuronbeyond.workers.dev/mcp";
 type AspectFilter = "all" | "16:9" | "9:16" | "1:1";
@@ -136,7 +136,7 @@ function VideoModal({ video: v, onClose }: { video: VideoEntry; onClose: () => v
     <Modal open onClose={onClose} size="lg" bare>
       <div className="grid md:grid-cols-[minmax(0,1fr)_280px]">
         <div className={cn("flex items-center justify-center bg-black", tall ? "max-h-[70vh] md:max-h-[80vh]" : "aspect-video max-h-[70vh]", "md:aspect-auto")}>
-          <video key={v.videoUrl} controls autoPlay preload="metadata" poster={v.posterUrl || undefined} src={v.videoUrl} className={cn("h-full w-full", tall ? "object-contain" : "object-contain")} aria-label={v.title} data-autofocus />
+          <MediaVideo key={v.videoUrl} controls autoPlay preload="metadata" poster={v.posterUrl || undefined} src={v.videoUrl} className={cn("h-full w-full", tall ? "object-contain" : "object-contain")} aria-label={v.title} data-autofocus />
         </div>
         <aside className="flex min-h-0 flex-col gap-3 overflow-y-auto border-t border-line p-4 md:border-l md:border-t-0">
           <div>
@@ -157,9 +157,10 @@ function VideoModal({ video: v, onClose }: { video: VideoEntry; onClose: () => v
               <Button size="sm" onClick={() => copy(JSON.stringify(mcpCall, null, 2), "MCP call")}>Copy MCP call</Button>
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <ButtonLink size="sm" href={v.videoUrl} download target="_blank" rel="noreferrer">Download</ButtonLink>
+              {v.mp4Parts?.length ? <ButtonLink size="sm" href={v.mp4Parts[0].url} target="_blank" rel="noreferrer">{v.mp4Parts.length} parts</ButtonLink> : <ButtonLink size="sm" href={v.videoUrl} download target="_blank" rel="noreferrer">Download</ButtonLink>}
               {v.filmId ? <Button size="sm" onClick={() => navigate(`/films/${encodeURIComponent(v.filmId!)}`)}>Open film</Button> : <Button size="sm" variant="ghost" onClick={() => navigate("/studio")}>New render</Button>}
             </div>
+            {v.mp4Parts?.length ? <PartDownloads id={v.id} parts={v.mp4Parts} /> : null}
             <p className="text-[10px] leading-snug text-ink-4">Published to GitHub Releases and listed on GitHub Pages by the Worker after each job.</p>
           </div>
         </aside>

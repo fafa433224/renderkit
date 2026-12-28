@@ -16,6 +16,7 @@ run_worker_first = [
   "/jobs/*",
   "/status/*",
   "/films/*",
+  "/v/*",
   "/mcp",
   "/mcp/*",
   "/health",
@@ -24,12 +25,6 @@ run_worker_first = [
   "/llms-full.txt",
   "/openapi.json",
   "/.well-known/*",]
-
-# Self binding: the Durable Object asks the Worker (its own request context, no 100 MiB body cap) to upload
-# outputs larger than the Durable Object limit (see worker.js uploadHandoff).
-[[services]]
-binding = "SELF"
-service = "renderkit"
 
 [[durable_objects.bindings]]
 name = "RENDERKIT_QUEUE"
@@ -50,9 +45,12 @@ JOBS_PER_HOUR_PER_IP = "10"
 JOBS_PER_DAY_PER_IP = "40"
 RELEASE_TAG = "videos-v2"
 SNAPSHOT_FALLBACK = "renderkit-v1"
-# Outputs above this size (95 MiB) are uploaded by the Worker itself: a Durable Object can send at most
-# 100 MiB per request. Outputs above BIG_ASSET_BYTES (default 16 MiB) stream in ranged chunks.
+# Cloudflare moves at most 100 MiB per request (Worker or Durable Object). Outputs above this size are
+# published as HLS segments + byte parts (see worker/lib/publish.js); outputs above BIG_ASSET_BYTES
+# (default 16 MiB) stream as retried ranged chunks.
 MAX_DIRECT_UPLOAD_BYTES = "99614720"
+# Public base URL of this Worker (HLS playlist links).
+PUBLIC_ORIGIN = "https://renderkit.neuronbeyond.workers.dev"
 
 [triggers]
 crons = ["* * * * *"]

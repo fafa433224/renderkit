@@ -281,6 +281,7 @@ function normalizeVideo(raw) {
     fps: num(raw.fps),
     duration: num(raw.duration) ?? 0,
     url: safeUrl(raw.videoUrl),
+    parts: partsOf(raw),
     audioUrl: safeUrl(raw.audioUrl),
     poster: safeUrl(raw.posterUrl),
     audioOnly: isAudioOnly(raw),
@@ -325,6 +326,7 @@ function normalizeFilm(raw) {
     duration: num(raw.duration) ?? 0,
     state: ["done", "pending", "rendering", "stitching", "failed"].includes(raw.state) ? raw.state : "done",
     url,
+    parts: partsOf(raw.result || raw),
     poster: safeUrl(raw.result?.posterUrl),
     releaseUrl: safeUrl(raw.result?.releaseUrl),
     bytes: num(raw.result?.bytes),
@@ -401,6 +403,52 @@ function posterInto(box, item, { lazy = true, priority = null } = {}) {
 }
 const mediaBadge = (cls, iconName, text) => h(`span.media-badge.${cls}`, {}, iconName ? icon(iconName) : null, text);
 
+/* Large outputs publish as HLS + exact byte parts: the byte parts of the MP4 (cat part_* > film.mp4). */
+function partsOf(raw) {
+  const list = raw?.mp4Parts || raw?.result?.mp4Parts;
+  if (!Array.isArray(list)) return null;
+  const parts = list.map((p) => ({ url: safeUrl(p?.url), bytes: num(p?.bytes) })).filter((p) => p.url);
+  return parts.length ? parts : null;
+}
+const isHlsUrl = (url) => /\.m3u8([?#]|$)/i.test(String(url || ""));
+
+/* Attach a media URL to a <video>: Safari plays .m3u8 natively, other browsers through hls.js (docs/hls.min.js).
+   `autoplay` resolves once the media can play. The Hls instance lives on the element (detachMedia cleans it). */
+function attachMedia(video, url, { autoplay = false } = {}) {
+  if (!isHlsUrl(url)) {
+    video.src = url;
+    video.load();
+    if (autoplay) video.play().catch(() => {});
+    return false;
+  }
+  if (video.canPlayType("application/vnd.apple.mpegurl")) {
+    video.src = url;
+    video.load();
+    if (autoplay) video.play().catch(() => {});
+    return false;
+  }
+  if (!window.Hls?.isSupported?.()) {
+    console.warn("[gallery] hls.js is required for HLS streams");
+    return false;
+  }
+  const hls = new window.Hls({ enableWorker: true, lowLatencyMode: false, backBufferLength: 60 });
+  video.__hls = hls;
+  hls.on(window.Hls.Events.ERROR, (_e, data) => {
+    if (data?.fatal) console.warn("[gallery] HLS error", data.type, data.details);
+  });
+  if (autoplay) hls.on(window.Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}));
+  hls.loadSource(url);
+  hls.attachMedia(video);
+  return true;
+}
+function detachMedia(video) {
+  if (!video) return;
+  if (video.__hls) {
+    try { video.__hls.destroy(); } catch { /* already gone */ }
+    video.__hls = null;
+  }
+}
+
 /* -------------------------------------------------------------------- hero */
 function pickHero() {
   const film = state.films.find((f) => f.state === "done" && f.url);
@@ -435,8 +483,9 @@ function renderHero() {
   wrap.append(video);
 
   // -- playback helpers ---------------------------------------------------
+  let heroLoaded = false;
   const activate = () => {
-    if (!video.src) { video.src = url; video.load(); }
+    if (!heroLoaded) { heroLoaded = true; attachMedia(video, url); }
     const p = video.play();
     p?.catch(() => ensureHeroPlay());
   };
@@ -847,7 +896,7 @@ const preview = (() => {
       video.muted = true;
       video.addEventListener("playing", () => s.el.classList.add("is-playing"));
       video.addEventListener("error", () => { s.failed = true; unload(s); });
-      video.src = s.item.url;
+      attachMedia(video, s.item.url);
       $(".card-media", s.el).append(video);
       s.video = video;
     }
@@ -869,6 +918,7 @@ const preview = (() => {
     playing.delete(s);
     if (!s.video) return;
     s.video.pause();
+    detachMedia(s.video);
     s.video.removeAttribute("src");
     s.video.load();
     s.video.remove();
@@ -941,8 +991,8 @@ function openModal({ kind, item, seek = 0 }, opener = null) {
   stage.classList.toggle("is-audio", item.audioOnly);
   stage.style.setProperty("--w", item.audioOnly ? 16 : item.w);
   stage.style.setProperty("--h", item.audioOnly ? 3 : item.h);
-  media.src = item.url;
-  media.play().catch(() => {});
+  detachMedia(media);
+  attachMedia(media, item.url, { autoplay: true });
   if (seek > 0) seekWhenReady(media, seek);
 
   renderPlayerBody();
@@ -956,7 +1006,14 @@ function renderPlayerBody() {
   const actions = $("#player-actions");
   actions.replaceChildren();
   append(actions, [
-    h("a.btn.btn-secondary", { href: item.url, download: `${item.id}.${item.audioOnly ? "mp3" : "mp4"}` }, icon("download"), "Download"),
+    item.parts?.length
+      ? h("details.btn-parts",
+        {},
+        h("summary.btn.btn-secondary", {}, icon("download"), `Download (${item.parts.length} parts)`),
+        h("div.btn-parts-list", { text: "Byte parts of the MP4 — join them for the full file:" }),
+        ...item.parts.map((p, i) => h("a.btn.btn-ghost", { href: p.url, download: `${item.id}.part_${String(i).padStart(2, "0")}.bin` }, `Part ${i + 1} · ${fmtBytes(p.bytes)}`)),
+        h("code.cmd", { text: `cat ${item.id}.part_*.bin > ${item.id}.mp4` }))
+      : h("a.btn.btn-secondary", { href: item.url, download: `${item.id}.${item.audioOnly ? "mp3" : "mp4"}` }, icon("download"), "Download"),
     copyButton(shareUrl(kind, item.id), "Copy link"),
     copyButton(item.url, "Copy video URL"),
     item.releaseUrl ? h("a.btn.btn-ghost", { href: item.releaseUrl, target: "_blank", rel: "noopener noreferrer" }, "Release", icon("external")) : null,
@@ -1051,6 +1108,7 @@ player.addEventListener("keydown", (e) => {
 function stopMedia() {
   for (const m of [playerVideo, playerAudio]) {
     m.pause();
+    detachMedia(m);
     m.removeAttribute("src");
     m.load();
     m.muted = false; // sound on by default next time

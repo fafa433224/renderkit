@@ -15,8 +15,6 @@ import { COMMON_SCENE_PARAMS, SCENES, SCENE_IDS } from "../worker/lib/scene_inde
 import { SFX_CATALOG, SFX_GROUPS } from "../worker/lib/sfx_catalog.js";
 import { BASS_INSTRUMENTS, DRUM_PATTERNS, LEAD_INSTRUMENTS, MODES, MUSIC_STYLES, MUSIC_STYLE_IDS, PAD_INSTRUMENTS } from "../worker/lib/music_styles.js";
 import { RUNTIME_HASH, RUNTIME_VERSION } from "./runtime-bundle.js";
-import { createInstaBox } from "./lib/instabox.js";
-import { createGitHub } from "./lib/github.js";
 
 export { RenderKitQueue };
 
@@ -78,92 +76,9 @@ async function rpc(env, op, args = {}) {
   return body.data;
 }
 
-/**
- * Finish a Worker-side upload of a large output. Durable Objects can send at most 100 MiB per request, so
- * outputs above the queue's directUploadMax() are handed over (takePublish) and posted from here with a
- * straight machine → GitHub pipe (no buffering). The cron pump runs it unbounded; request paths run it
- * opportunistically for small files with a short lease (waitUntil ends ~30 s after the response).
- */
-async function uploadHandoff(env, { maxBytes = Infinity, leaseMs = 12 * 60_000, jobId = null, self = false } = {}) {
-  const job = await rpc(env, "takePublish", { maxBytes, leaseMs, jobId, self }).catch((e) => ({ error: e?.message || String(e) }));
-  if (!job || job.error) return { ok: false, error: job?.error || "nothing to upload" };
-  const t0 = Date.now();
-  try {
-    const ib = createInstaBox(env);
-    const gh = createGitHub(env);
-    const release = await gh.ensureRenderRelease(job.releaseTag);
-    // Ranged chunks (8 MiB, each retried) are copied straight into the upload body by pipeTo — no JS
-    // buffering — through a FixedLengthStream so GitHub gets an exact Content-Length.
-    const { readable, writable } = new FixedLengthStream(job.size);
-    const upload = gh.uploadAsset(release, `${job.jobId}.${job.ext}`, readable, job.contentType, job.size, { retries: 1 });
-    upload.catch((err) => writable.abort(err).catch(() => {}));
-    const pumped = pumpRanged(ib, job, writable).catch((err) => {
-      writable.abort(err).catch(() => {});
-      throw err;
-    });
-    const [, asset] = await Promise.all([pumped, upload]);
-    await rpc(env, "publishResult", { id: job.jobId, ok: true, asset: { id: asset.id, name: asset.name, browser_download_url: asset.browser_download_url } });
-    const seconds = Math.round((Date.now() - t0) / 1000);
-    console.log(`job ${job.jobId}: ${(job.size / 1048576).toFixed(1)} MB uploaded through the Worker in ${seconds} s (${(job.size / 1048576 / Math.max(1, seconds)).toFixed(1)} MB/s)`);
-    return { ok: true, jobId: job.jobId, bytes: job.size, seconds };
-  } catch (err) {
-    console.error(`job ${job.jobId}: Worker-side upload failed after ${Math.round((Date.now() - t0) / 1000)} s: ${err?.message || err}`);
-    const error = `${err?.code ? `${err.code}: ` : ""}${err?.message || err}`;
-    await rpc(env, "publishResult", { id: job.jobId, ok: false, error }).catch(() => null);
-    return { ok: false, error };
-  }
-}
-
-const RANGE_CHUNK = 8 * 1024 * 1024; // Worker-side upload chunk
-
-/** Copy the output to `writable` range by range; close at the end. A range that keeps failing aborts the upload. */
-async function pumpRanged(ib, job, writable) {
-  let etag = null;
-  const t0 = Date.now();
-  let n = 0;
-  for (let offset = 0; offset < job.size; offset += RANGE_CHUNK) {
-    const end = Math.min(job.size - 1, offset + RANGE_CHUNK - 1);
-    const want = end - offset + 1;
-    let done = false;
-    for (let attempt = 1; attempt <= 4 && !done; attempt++) {
-      let res;
-      try {
-        res = await ib.readRange(job.machineId, job.path, offset, end, etag);
-      } catch (err) {
-        if (attempt === 4) throw new Error(`range ${offset}-${end}: ${err.message}`);
-        await sleep(500 * attempt);
-        continue;
-      }
-      if (res.status !== 206) {
-        if (attempt === 4) throw new Error(`range ${offset}-${end}: HTTP ${res.status}`);
-        await sleep(500 * attempt);
-        continue;
-      }
-      etag = etag || res.headers.get("etag");
-      const len = Number(res.headers.get("content-length"));
-      if (len && len !== want) throw new Error(`range ${offset}-${end}: short read (${len} bytes)`);
-      try {
-        // A failed pipe may have written part of the range: the body can no longer match its length, so the upload restarts as a whole.
-        await res.body.pipeTo(writable, { preventClose: true });
-        done = true;
-      } catch (err) {
-        throw new Error(`range ${offset}-${end}: stream broke after ${(offset / 1048576).toFixed(0)} MB (${err.message})`);
-      }
-    }
-    n++;
-    if (n % 4 === 0 || end === job.size - 1) console.log(`job ${job.jobId}: upload ${Math.round(((end + 1) / job.size) * 100)}% (${((end + 1) / 1048576).toFixed(0)} MB, ${((end + 1) / 1048576 / Math.max(0.1, (Date.now() - t0) / 1000)).toFixed(1)} MB/s)`);
-  }
-  await writable.close();
-}
-
-/** Pump the queue and finish a pending Worker-side upload when it is small enough to complete in this context. */
+/** Pump the queue after a state-changing request (the Durable Object also progresses on its own alarms). */
 function kick(env, ctx) {
-  ctx.waitUntil(
-    (async () => {
-      await rpc(env, "pump").catch(() => null);
-      await uploadHandoff(env, { maxBytes: 16 * 1024 * 1024, leaseMs: 90_000 }).catch(() => null);
-    })()
-  );
+  ctx.waitUntil(rpc(env, "pump").catch(() => null));
 }
 
 async function metaInfo(env) {
@@ -371,12 +286,27 @@ async function handle(request, env, ctx) {
     const job = wait > 0 && res.job && !TERMINAL.has(res.job.state) ? await waitJob(env, ctx, res.job.id, wait) : res.job;
     return jsonResponse({ ...job, replay: res.replay, warnings: res.warnings || job.warnings, statusUrl: `${origin}/status/${job.id}`, estimate: v.estimate }, res.replay ? 200 : 202, cors({ Location: `${origin}/status/${job.id}` }));
   }
-  // Internal: the Durable Object asks the Worker to upload a large output (Durable Objects are capped at
-  // 100 MiB per request). Idempotent; the queue leases the job, so a stray call only ever speeds things up.
-  if (path === "/api/publish" && request.method === "POST") {
-    const body = await readJsonBody(request, 4096).catch(() => ({}));
-    const out = await uploadHandoff(env, { jobId: typeof body?.jobId === "string" ? body.jobId : null, self: true });
-    return jsonResponse(out, out.ok ? 200 : 409, cors());
+  // HLS for large outputs (worker/lib/publish.js): the playlist is generated from the job's segment list and
+  // the segments are proxied from the release — GitHub's release redirects carry no CORS headers, so
+  // browsers could not load them directly (hls.js fetches with XHR).
+  const vMatch = /^\/v\/(job_[A-Za-z0-9]+)\/(index\.m3u8|seg_(\d{3})\.ts)$/.exec(path);
+  if (vMatch && request.method === "GET") {
+    const { job } = await rpc(env, "status", { id: vMatch[1] });
+    const hls = job?.result?.hls;
+    if (!hls?.segments?.length) return jsonResponse(errorBody("not_found", "This job has no HLS stream."), 404, cors());
+    if (vMatch[2] === "index.m3u8") {
+      const lines = ["#EXTM3U", "#EXT-X-VERSION:3", `#EXT-X-TARGETDURATION:${hls.targetDuration || 20}`, "#EXT-X-MEDIA-SEQUENCE:0", "#EXT-X-PLAYLIST-TYPE:VOD", "#EXT-X-INDEPENDENT-SEGMENTS"];
+      hls.segments.forEach((sg, i) => lines.push(`#EXTINF:${Number(sg.duration || 0).toFixed(3)},`, `seg_${String(i).padStart(3, "0")}.ts`));
+      lines.push("#EXT-X-ENDLIST");
+      return new Response(lines.join("\n") + "\n", { status: 200, headers: new Headers({ "Content-Type": "application/vnd.apple.mpegurl", "Cache-Control": "public, max-age=3600", ...cors() }) });
+    }
+    const seg = hls.segments[Number(vMatch[3])];
+    if (!seg?.url) return jsonResponse(errorBody("not_found", "No such segment."), 404, cors());
+    const range = request.headers.get("range");
+    const upstream = await fetch(seg.url, { cf: { cacheEverything: true, cacheTtl: 86400 }, ...(range ? { headers: { Range: range } } : {}) });
+    const headers = new Headers(cors({ "Content-Type": "video/mp2t", "Cache-Control": "public, max-age=31536000, immutable", "Accept-Ranges": "bytes" }));
+    for (const k of ["Content-Length", "Content-Range"]) if (upstream.headers.get(k)) headers.set(k, upstream.headers.get(k));
+    return new Response(upstream.body, { status: upstream.status, headers });
   }
   if ((path === "/api/films" || path === "/films") && request.method === "POST") {
     if (!originAllowed(request)) return jsonResponse(errorBody("origin_not_allowed", "This Origin is not permitted."), 403, cors());
@@ -503,14 +433,7 @@ function progressStream(env, sid, signal) {
 
 export default {
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(
-      (async () => {
-        await rpc(env, "pump").catch((e) => console.error("cron pump failed", e?.message || e));
-        // Large outputs (> the queue's direct upload limit) are uploaded from this context: Durable Objects can
-        // send at most 100 MiB per request, the Worker's cron handler has 15 minutes.
-        await uploadHandoff(env, {}).catch((e) => console.error("cron upload failed", e?.message || e));
-      })()
-    );
+    ctx.waitUntil(rpc(env, "pump").catch((e) => console.error("cron pump failed", e?.message || e)));
   },
   async fetch(request, env, ctx) {
     try {

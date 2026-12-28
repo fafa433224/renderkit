@@ -111,6 +111,8 @@ async function render(payload) {
   await writePoster({ framesDir: FRAMES, outPath: posterPath, spec, at: Math.min(1, spec.duration / 2) });
   rmrf(FRAMES);
   const sizeBytes = fs.statSync(outPath).size;
+  const { packageLargeOutput } = await import("./publish.js");
+  const packaged = await packageLargeOutput({ file: outPath, jobDir: JOB_DIR, threshold: Number(process.env.RK_MAX_DIRECT_BYTES) || undefined });
   const totalMs = Date.now() - t0;
   const stats = {
     frames: frames.totalFrames, fps: spec.fps, msPerFrame: frames.msPerFrame, captureMs: frames.captureMs, audioMs: audio.audioMs, voiceMs: vo?.ms || 0,
@@ -119,6 +121,7 @@ async function render(payload) {
     scene: spec.scene.id, title: spec.title, music: spec.audio.music?.style || null, sfx: spec.audio.sfx.length,
     voiceover: vo ? { chunks: vo.segments.length, engine: vo.engine } : null, captions, seed: spec.seed,
     audioEngine: audio.scan ? "supercollider" : "none", scMs: audio.scMs,
+    ...(packaged || {}),
   };
   writeJson(path.join(JOB_DIR, "stats.json"), stats);
   void enc;
@@ -129,9 +132,13 @@ async function stitch(payload) {
   const t0 = Date.now();
   log(`stitch: "${payload.title}" ${payload.segments?.length || 0} segments`);
   const r = await stitchFilm({ payload, jobDir: JOB_DIR, progress });
+  const { packageLargeOutput } = await import("./publish.js");
+  const packaged = await packageLargeOutput({ file: r.file, jobDir: JOB_DIR, threshold: Number(process.env.RK_MAX_DIRECT_BYTES) || undefined });
+  if (packaged) progress("encode_stitch", 94, { msg: `Packaging ${(r.sizeBytes / 1048576).toFixed(0)} MB: ${packaged.hls.segments.length} HLS segments + ${packaged.parts.length} parts` });
   writeJson(path.join(JOB_DIR, "stats.json"), {
     frames: Math.round(r.durationSec * r.fps), fps: r.fps, msPerFrame: 0, captureMs: 0, audioMs: 0, voiceMs: 0, encodeMs: r.ms, totalMs: Date.now() - t0, pages: 1, pix: r.width * r.height, cost: 0,
     durationSec: Number(r.durationSec.toFixed(3)), sizeBytes: r.sizeBytes, outputExt: "mp4", width: r.width, height: r.height, segments: r.segments, captions: [],
+    ...(packaged || {}),
   });
   log(`stitch: done in ${Math.round((Date.now() - t0) / 1000)} s -> ${r.file}`);
 }

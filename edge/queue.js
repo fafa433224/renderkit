@@ -9,6 +9,7 @@
  *   SQL  jobs(id, created, state, json)   specs(id, created, json)   films(id, created, state, json)
  *   KV   queue (job ids), active ({jobId,...}), meta (budgets, rate limits, runtime info, dedupe, calibration)
  */
+import path from "node:path";
 import { RUNTIME_FILES, RUNTIME_HASH, RUNTIME_VERSION } from "./runtime-bundle.js";
 import { JOB_TYPE, TERMINAL_STATES, VERSION, limits } from "./lib/config.js";
 import { InstaBoxError, createInstaBox } from "./lib/instabox.js";
@@ -35,7 +36,6 @@ const LEASE_REFRESH_MS = 48 * 60 * 1000;
 const GALLERY_KEEP = 600;
 const LIVE_STATES = new Set(["queued", "creating", "provisioning", "rendering", "publishing", "cleanup"]);
 const OUT_CONTENT = { mp4: "video/mp4", mp3: "audio/mpeg", wav: "audio/wav" };
-const PUBLISH_HANDOFF_MAX_MS = 20 * 60_000; // Worker-side upload of a large output must finish within this (retries included)
 
 const dayKey = (d = new Date()) => d.toISOString().slice(0, 10);
 const hourKey = (d = new Date()) => `${dayKey(d)}T${String(d.getUTCHours()).padStart(2, "0")}`;
@@ -136,7 +136,7 @@ export function progressOf(j) {
 
 export function publicJob(j, queuePos = null) {
   if (!j) return null;
-  const { machineId, runtimeInfo, published, manifestDone, pubRetries, hostRetries, capacityRetries, leaseAt, cleanupPending, specSha, machineSeconds, publishHandoff, videoUrl, publishedBytes, posterUrl, releaseUrl, ...rest } = j;
+  const { machineId, runtimeInfo, published, manifestDone, pubRetries, hostRetries, capacityRetries, leaseAt, cleanupPending, specSha, machineSeconds, hls, parts, videoUrl, publishedBytes, posterUrl, releaseUrl, ...rest } = j;
   if (rest.error) rest.error = { code: rest.error.code, message: rest.error.message, ...(rest.error.log ? { log: rest.error.log } : {}) };
   return { ...rest, progress: progressOf(j), queuePosition: j.state === "queued" ? queuePos : null };
 }
@@ -151,6 +151,7 @@ function manifestEntry(job, spec) {
   return {
     id: job.id, title: job.title, concept: job.concept, aspect: job.aspect, width: job.width, height: job.height, fps: job.fps, duration: job.duration,
     videoUrl: job.result?.videoUrl, posterUrl: job.result?.posterUrl || null, ...(job.result?.audioUrl ? { audioUrl: job.result.audioUrl } : {}),
+    ...(job.result?.hls ? { hls: { playlist: job.result.videoUrl, segments: job.result.hls.segments.length, targetDuration: job.result.hls.targetDuration }, mp4Parts: job.result.mp4Parts || [] } : {}),
     createdAt: nowIso(), tags: job.tags || [], scene: job.scene || null, musicStyle: spec?.audio?.music?.style || null, hasVoiceover: !!spec?.voiceover, version: "v2",
     filmId: job.filmId || null, chapter: job.chapter || null, renderSeconds: job.elapsedSec || null, output: job.outputExt || "mp4",
   };
@@ -294,9 +295,6 @@ export class RenderKitQueue {
         case "sessionAdd": return this.reply(await this.sessionAdd(args.sid, args.jobId));
         case "sessionGet": return this.reply(await this.sessionGet(args.sid));
         case "pump": return this.reply(await this.serialize(() => this.pump(false)));
-        // Handshake ops run unserialized: the queue step awaits them (through the self binding) while in the chain.
-        case "takePublish": return this.reply(await this.takePublish(args));
-        case "publishResult": return this.reply(await this.publishResult(args));
         default: return this.reply(null, { error: { code: "unknown_op", message: `Unknown queue op ${op}` } });
       }
     } catch (err) {
@@ -411,6 +409,15 @@ export class RenderKitQueue {
       if (s.kind !== "clip") continue;
       const src = s.jobId ? this.getJob(s.jobId) : null;
       const url = s.videoUrl || src?.result?.videoUrl || null;
+      // A large output publishes as an HLS playlist + byte parts: by jobId the stitcher reassembles the parts,
+      // but a bare .m3u8 URL (no job) is not a clip.
+      if (/\.m3u8([?#]|$)/.test(url || "") && !(src?.result?.mp4Parts?.length)) {
+        const err = new Error(`Segment ${i + 1} (${s.name || "clip"}) points at an HLS playlist (.m3u8), which is not a single video file. Use { "jobId" } of a finished job (its byte parts are reassembled) or a videoUrl of an MP4.`);
+        err.code = "clip_unavailable";
+        err.status = 422;
+        err.extra = { detail: { segment: i + 1, jobId: s.jobId || null, videoUrl: s.videoUrl || null, reason: "hls_stream" } };
+        throw err;
+      }
       if (!url || !allowedClipUrl(url, this.localEmulator)) {
         const err = new Error(`Segment ${i + 1} (${s.name || "clip"}) has no usable video. Reference a finished RenderKit job ({ "jobId": "job_…" in state "done" }) or an https URL on github.com / githubusercontent.com / github.io / workers.dev.`);
         err.code = "clip_unavailable";
@@ -744,7 +751,8 @@ export class RenderKitQueue {
           await this.setMeta({ runtimeInfo: { hash: RUNTIME_HASH, at: Date.now(), error: err.message } });
         }
       }
-      await this.ib.exec(mid, `rm -f /data/job/exit /data/job/progress.json /data/job/stats.json; cd /data && setsid nohup bash ${RK}/run.sh ${job.type} /data/job/payload.json > /data/job/run.log 2>&1 < /dev/null &`, { timeoutSeconds: 30 });
+      // RK_MAX_DIRECT_BYTES: outputs above it are packaged as HLS + byte parts by the runtime (same threshold as the control plane).
+      await this.ib.exec(mid, `rm -f /data/job/exit /data/job/progress.json /data/job/stats.json; cd /data && RK_MAX_DIRECT_BYTES=${this.directUploadMax()} setsid nohup bash ${RK}/run.sh ${job.type} /data/job/payload.json > /data/job/run.log 2>&1 < /dev/null &`, { timeoutSeconds: 30 });
       job.state = "rendering";
       job.stage = "machine";
       job.worker = { stage: "machine" };
@@ -808,6 +816,9 @@ export class RenderKitQueue {
       let parsed = {};
       try { parsed = JSON.parse(stats.stdout || "{}"); } catch { parsed = {}; }
       job.stats = pickStats(parsed);
+      // Large outputs arrive packaged (worker/lib/publish.js): HLS segments + exact byte parts (paths under /data/job/out).
+      job.hls = Array.isArray(parsed.hls?.segments) && parsed.hls.segments.length ? { targetDuration: Number(parsed.hls.targetDuration) || 20, segments: parsed.hls.segments.filter((x) => x && typeof x.file === "string" && Number.isFinite(x.bytes) && x.bytes > 0).slice(0, 600) } : null;
+      job.parts = Array.isArray(parsed.parts) ? parsed.parts.filter((x) => x && typeof x.file === "string" && Number.isFinite(x.bytes) && x.bytes > 0).slice(0, 60) : [];
       job.captions = Array.isArray(parsed.captions) ? parsed.captions.slice(0, 500) : [];
       job.outputExt = parsed.outputExt || (job.output === "mp3" ? "mp3" : job.output === "wav" ? "wav" : "mp4");
       job.state = "publishing";
@@ -839,177 +850,122 @@ export class RenderKitQueue {
     }
   }
 
-  /**
-   * Worker-side upload handshake. A Durable Object can send at most 100 MiB per request, so outputs above
-   * directUploadMax() are handed to the Worker: takePublish() leases the pending job (so two pumps never
-   * upload the same file), publishResult() records the outcome. maxBytes/leaseMs bound opportunistic callers
-   * (request-path waitUntil: small files only, short lease); the cron passes unbounded values.
-   */
-  async takePublish(args = {}) {
-    // JSON turns Infinity into null: coerce both bounds.
-    const num = (v, d) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : d);
-    const maxBytes = num(args.maxBytes, Infinity);
-    const leaseMs = num(args.leaseMs, 12 * 60_000);
-    const active = await this.getActive();
-    if (!active) return null;
-    const job = this.getJob(active.jobId);
-    const h = job?.publishHandoff;
-    if (!job || job.state !== "publishing" || !h || job.published || h.done) return null;
-    if (args.jobId && args.jobId !== job.id) return null;
-    if (h.selfPending && !args.self) return null; // the Durable Object is driving this upload itself
-    if (h.size > maxBytes || Date.now() < h.leaseUntil) return null;
-    if (args.self) delete h.selfPending;
-    h.leaseUntil = Date.now() + leaseMs;
-    h.pickedUp = h.pickedUp || Date.now();
-    this.putJob(job);
-    const ext = job.outputExt || "mp4";
-    return { jobId: job.id, machineId: job.machineId, ext, path: `/data/job/out/out.${ext}`, size: h.size, releaseTag: this.L.releaseTag, contentType: OUT_CONTENT[ext] || "application/octet-stream" };
-  }
-
-  async publishResult({ id, ok, asset, error }) {
-    const job = this.getJob(id);
-    const h = job?.publishHandoff;
-    if (!job || !h) return { ok: false, reason: "no_handoff" };
-    const active = await this.getActive();
-    h.leaseUntil = 0;
-    if (ok && asset?.browser_download_url) {
-      h.done = true;
-      h.videoUrl = asset.browser_download_url;
-      this.putJob(job);
-      await this.schedule(500);
-      return { ok: true };
-    }
-    h.attempts++;
-    h.lastError = truncate(String(error || "upload failed"), 200);
-    h.since = Date.now();
-    this.putJob(job);
-    console.error(`job ${job.id} worker upload failed (attempt ${h.attempts}): ${h.lastError}`);
-    if (h.attempts >= 4) return this.failJob(job, { code: "publish_failed", message: `Uploading the ${Math.round(h.size / 1048576)} MB output failed ${h.attempts} times: ${h.lastError}` }, active);
-    await this.schedule(5000);
-    return { ok: false };
-  }
-
-  /** Files above this size are uploaded by the Worker (Durable Objects can send at most 100 MiB per request). */
+  /** Outputs above this size are published as HLS segments + byte parts (Cloudflare moves ≤ 100 MiB per request). */
   directUploadMax() {
     const n = Number(this.env.MAX_DIRECT_UPLOAD_BYTES);
     return Number.isFinite(n) && n > 0 ? n : 95 * 1024 * 1024;
   }
 
+  publicOrigin() {
+    return this.env.PUBLIC_ORIGIN || "https://renderkit.neuronbeyond.workers.dev";
+  }
+
+  async remoteSize(mid, file) {
+    const out = await this.ib.exec(mid, `stat -c%s ${file} 2>/dev/null || echo 0`, { timeoutSeconds: 20 });
+    return Number(String(out.stdout || "").trim()) || 0;
+  }
+
+  /**
+   * Upload one file from the machine as a release asset. Files above BIG_ASSET_BYTES (16 MiB) stream as
+   * retried ranged chunks through a FixedLengthStream so the upload carries an exact Content-Length
+   * (GitHub rejects chunked bodies); every file stays under the 100 MiB request cap.
+   */
+  async uploadOutput(mid, file, name, type, size) {
+    const release = await this.gh.ensureRenderRelease(this.L.releaseTag);
+    this.releaseUrl = release.html_url || this.releaseUrl;
+    const bigThreshold = Number(this.env.BIG_ASSET_BYTES) || 16 * 1024 * 1024; // test knob
+    const big = size > bigThreshold && typeof FixedLengthStream !== "undefined";
+    let pumps = [];
+    const bodyFactory = () => {
+      const { readable, writable } = new FixedLengthStream(size);
+      pumps.push(pumpRanges(this.ib.fileStreamRanged(mid, file, size), writable));
+      return readable;
+    };
+    const body = big ? bodyFactory : (await this.ib.fileStream(mid, file)).body;
+    const asset = await this.gh.uploadAsset(release, name, big ? bodyFactory : body, type, size);
+    if (big) {
+      const results = await Promise.allSettled(pumps);
+      const failed = results.find((r) => r.status === "rejected");
+      if (failed) throw Object.assign(new Error(`Asset stream failed: ${failed.reason?.message || failed.reason}`), { code: "publish_stream_failed" });
+    }
+    return asset.browser_download_url;
+  }
+
   async stepPublishing(job, active) {
     const mid = job.machineId;
     try {
-      const gh = this.gh;
       if (!job.published) {
         const ext = job.outputExt || "mp4";
-        const size = Number(String((await this.ib.exec(mid, `stat -c%s /data/job/out/out.${ext} 2>/dev/null || echo 0`, { timeoutSeconds: 20 })).stdout || "").trim()) || 0;
+        const outPath = `/data/job/out/out.${ext}`;
+        const size = await this.remoteSize(mid, outPath);
         if (size < 1000) throw Object.assign(new Error(`Rendered file is missing or too small (${size} bytes).`), { code: "output_missing" });
-        if (job.publishHandoff?.done) {
-          job.published = true;
-          job.publishedVia = "worker";
-          job.publishedBytes = job.publishHandoff.size;
-          job.videoUrl = job.publishHandoff.videoUrl;
-          job.publishHandoff = null;
-          this.putJob(job);
-        } else if (size > this.directUploadMax()) {
-          // Large outputs cannot leave a Durable Object (100 MiB per request): the Worker uploads them from
-          // its own request context. It is invoked through the self service binding (SELF) and runs the
-          // machine → GitHub pipe; without the binding the upload waits for a pickup (takePublish: cron/pumps).
-          if (!job.publishHandoff) job.publishHandoff = { since: Date.now(), size, attempts: 0, leaseUntil: 0, lastError: null, selfPending: false };
-          if (this.env.SELF && Date.now() >= job.publishHandoff.leaseUntil && !job.publishHandoff.selfPending) {
-            const h = job.publishHandoff;
-            h.selfPending = true; // only the Worker call we are about to make may take this job (takePublish self)
-            h.attempts++;
-            job.worker = { stage: "publish", msg: `uploading ${(size / 1048576).toFixed(0)} MB through the Worker (attempt ${h.attempts})` };
-            this.putJob(job);
-            let outcome = { ok: false, error: "no answer from the Worker" };
-            try {
-              const res = await this.env.SELF.fetch("https://renderkit.internal/api/publish", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jobId: job.id }) });
-              outcome = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
-            } catch (err) {
-              outcome = { ok: false, error: `self binding: ${err?.message || err}` };
-            }
-            // The Worker answered through takePublish/publishResult: re-read, they own the latest state.
-            job = this.getJob(job.id) || job;
-            if (job.publishHandoff) job.publishHandoff.selfPending = false;
-            if (TERMINAL_STATES.has(job.state)) return; // publishResult already failed it
-            const done = job.publishHandoff?.done;
-            if (!done) {
-              job.publishHandoff.leaseUntil = 0;
-              job.publishHandoff.since = Date.now();
-              job.publishHandoff.lastError = truncate(String(outcome.error || "upload failed"), 200);
-              console.error(`job ${job.id} worker upload failed (attempt ${job.publishHandoff.attempts}): ${job.publishHandoff.lastError}`);
-              this.putJob(job);
-              if (job.publishHandoff.attempts >= 4) throw Object.assign(new Error(`Uploading the ${(size / 1048576).toFixed(0)} MB output failed ${job.publishHandoff.attempts} times: ${job.publishHandoff.lastError}`), { code: "publish_failed" });
-              return this.schedule(4000 * job.publishHandoff.attempts);
-            }
-            return this.schedule(100);
-          }
-          const h = job.publishHandoff;
-          const idle = Date.now() >= h.leaseUntil;
-          if (idle && Date.now() - h.since > PUBLISH_HANDOFF_MAX_MS) throw Object.assign(new Error(`Large output (${(size / 1048576).toFixed(0)} MB) was not uploaded within ${Math.round(PUBLISH_HANDOFF_MAX_MS / 60000)} minutes: ${h.lastError || "no Worker pickup"}`), { code: "publish_timeout" });
-          job.worker = { stage: "publish", msg: `uploading ${(size / 1048576).toFixed(0)} MB through the Worker${idle ? " (waiting for a pickup)" : " (in progress)"}${h.lastError ? ` — ${truncate(h.lastError, 80)}` : ""}` };
-          this.putJob(job);
-          return this.schedule(15000);
-        } else {
-          const release = await gh.ensureRenderRelease(this.L.releaseTag);
-          // Large files: ranged chunks from the machine, pumped through a FixedLengthStream so the upload to
-          // GitHub carries an exact Content-Length (GitHub rejects chunked upload bodies). The factory lets a
-          // retried upload start over with a fresh stream.
-          const bigThreshold = Number(this.env.BIG_ASSET_BYTES) || 16 * 1024 * 1024; // test knob
-          const big = size > bigThreshold && typeof FixedLengthStream !== "undefined";
-          let pumps = [];
-          const bodyFactory = () => {
-            const { readable, writable } = new FixedLengthStream(size);
-            pumps.push(pumpRanges(this.ib.fileStreamRanged(mid, `/data/job/out/out.${ext}`, size), writable));
-            return readable;
-          };
-          const body = big ? bodyFactory : (await this.ib.fileStream(mid, `/data/job/out/out.${ext}`)).body;
-          const asset = await gh.uploadAsset(release, `${job.id}.${ext}`, big ? bodyFactory : body, OUT_CONTENT[ext] || "application/octet-stream", size);
-          if (big) {
-            const results = await Promise.allSettled(pumps);
-            const failed = results.find((r) => r.status === "rejected");
-            if (failed) throw Object.assign(new Error(`Asset stream failed: ${failed.reason?.message || failed.reason}`), { code: "publish_stream_failed" });
-          }
-          job.published = true;
-          job.publishedVia = big ? "do-ranged" : "do";
-          job.publishedBytes = size;
-          job.videoUrl = asset.browser_download_url;
-          job.releaseUrl = release.html_url;
-          this.putJob(job);
+        if (size > this.directUploadMax() && !(job.hls?.segments?.length && job.parts?.length)) {
+          throw Object.assign(new Error(`The ${Math.round(size / 1048576)} MB output exceeds the 100 MiB that Cloudflare can send per request and the runtime did not package it (HLS segments + parts). Re-deploy so the runtime bundle is current.`), { code: "output_too_large" });
         }
-      }
-      if (!job.result) {
-        const release = await gh.ensureRenderRelease(this.L.releaseTag);
-        const ext = job.outputExt || "mp4";
+        let videoUrl;
+        let hls = null;
+        let mp4Parts = null;
+        if (job.hls?.segments?.length) {
+          // Large output: HLS segments for streaming (served by the Worker) + exact byte parts of the MP4.
+          job.worker = { stage: "publish", msg: `publishing ${job.hls.segments.length} HLS segments + ${job.parts.length} parts` };
+          this.putJob(job);
+          const segments = [];
+          for (let i = 0; i < job.hls.segments.length && i < 600; i++) {
+            const seg = job.hls.segments[i];
+            segments.push({ url: await this.uploadOutput(mid, `/data/job/out/${seg.file}`, `${job.id}.${path.basename(seg.file)}`, "video/mp2t", seg.bytes), duration: seg.duration, bytes: seg.bytes });
+            if (segments.length % 10 === 0) {
+              job.worker = { stage: "publish", msg: `published ${segments.length}/${job.hls.segments.length} HLS segments` };
+              this.putJob(job);
+            }
+          }
+          const parts = [];
+          for (let i = 0; i < job.parts.length && i < 60; i++) {
+            const part = job.parts[i];
+            parts.push({ url: await this.uploadOutput(mid, `/data/job/out/${part.file}`, `${job.id}.${path.basename(part.file)}`, "application/octet-stream", part.bytes), bytes: part.bytes });
+          }
+          hls = { playlist: `${this.publicOrigin()}/v/${job.id}/index.m3u8`, targetDuration: job.hls.targetDuration || 20, segments };
+          mp4Parts = parts;
+          videoUrl = hls.playlist;
+          job.publishedVia = "do-hls";
+        } else {
+          videoUrl = await this.uploadOutput(mid, outPath, `${job.id}.${ext}`, OUT_CONTENT[ext] || "application/octet-stream", size);
+          job.publishedVia = size > (Number(this.env.BIG_ASSET_BYTES) || 16 * 1024 * 1024) ? "do-ranged" : "do";
+        }
         let posterUrl = job.posterUrl || null;
         if (ext === "mp4" && !posterUrl) {
-          const psize = Number(String((await this.ib.exec(mid, `stat -c%s /data/job/out/poster.jpg 2>/dev/null || echo 0`, { timeoutSeconds: 20 })).stdout || "").trim()) || 0;
+          const psize = await this.remoteSize(mid, "/data/job/out/poster.jpg");
           if (psize > 500) {
+            const release = await this.gh.ensureRenderRelease(this.L.releaseTag);
+            this.releaseUrl = release.html_url || this.releaseUrl;
             const pstream = await this.ib.fileStream(mid, "/data/job/out/poster.jpg");
-            posterUrl = (await gh.uploadAsset(release, `${job.id}.jpg`, pstream.body, "image/jpeg", psize).catch(() => null))?.browser_download_url || null;
+            posterUrl = (await this.gh.uploadAsset(release, `${job.id}.jpg`, pstream.body, "image/jpeg", psize).catch(() => null))?.browser_download_url || null;
           }
         }
         job.posterUrl = posterUrl;
+        job.videoUrl = videoUrl;
+        job.publishedBytes = size;
         job.result = {
-          videoUrl: job.videoUrl,
+          videoUrl,
           posterUrl,
-          bytes: job.publishedBytes || 0,
+          bytes: size,
           durationSec: job.stats?.durationSec || job.duration,
-          releaseUrl: job.releaseUrl || release.html_url,
+          releaseUrl: this.releaseUrl || null,
           galleryUrl: this.galleryUrl(),
-          ...(ext !== "mp4" ? { audioUrl: job.videoUrl } : {}),
+          ...(ext !== "mp4" ? { audioUrl: videoUrl } : {}),
+          ...(hls ? { hls, mp4Parts } : {}),
           ...(job.captions?.length ? { captions: job.captions } : {}),
         };
+        job.published = true;
         this.putJob(job);
       }
       if (!job.manifestDone) {
         if (job.type === JOB_TYPE.RENDER) {
-          const cur = await gh.readTextFile("docs/videos.json");
+          const cur = await this.gh.readTextFile("docs/videos.json");
           let list;
           try { list = JSON.parse(cur.text || "[]"); } catch { list = []; }
           if (!Array.isArray(list)) list = [];
           list.unshift(manifestEntry(job, this.getSpec(job.id)));
-          await gh.commitTextFile("docs/videos.json", JSON.stringify(list.slice(0, GALLERY_KEEP), null, 2) + "\n", `feat(gallery): publish ${job.id}`);
+          await this.gh.commitTextFile("docs/videos.json", JSON.stringify(list.slice(0, GALLERY_KEEP), null, 2) + "\n", `feat(gallery): publish ${job.id}`);
         }
         job.manifestDone = true;
         this.putJob(job);
@@ -1019,8 +975,9 @@ export class RenderKitQueue {
       await this.setActive({ ...active, state: "cleanup" });
       return this.stepCleanup(job, { ...active, state: "cleanup" });
     } catch (err) {
+      const terminal = err.code === "output_too_large" || err.code === "output_missing";
       const networkish = !err.status || isTransient(err) || /network connection|fetch failed|econn|timed? ?out|unreachable|network_error/i.test(err.message || "");
-      if ((networkish || err.status === 409 || err.status === 429 || err.status >= 500) && (job.pubRetries || 0) < 6) {
+      if (!terminal && (networkish || err.status === 409 || err.status === 429 || err.status >= 500) && (job.pubRetries || 0) < 6) {
         job.pubRetries = (job.pubRetries || 0) + 1;
         job.worker = { stage: "publish", msg: `publishing retry ${job.pubRetries}: ${truncate(err.message, 100)}` };
         this.putJob(job);
@@ -1137,7 +1094,7 @@ export class RenderKitQueue {
     if (job.type === JOB_TYPE.STITCH) {
       film.state = job.result?.videoUrl ? "done" : "failed";
       film.finishedAt = nowIso();
-      film.result = job.result?.videoUrl ? { videoUrl: job.result.videoUrl, posterUrl: job.result.posterUrl || null, bytes: job.result.bytes || 0, releaseUrl: job.result.releaseUrl || null, galleryUrl: this.galleryUrl() } : null;
+      film.result = job.result?.videoUrl ? { videoUrl: job.result.videoUrl, posterUrl: job.result.posterUrl || null, bytes: job.result.bytes || 0, releaseUrl: job.result.releaseUrl || null, galleryUrl: this.galleryUrl(), ...(job.result.hls ? { hls: job.result.hls, mp4Parts: job.result.mp4Parts || [] } : {}) } : null;
       if (job.result?.videoUrl) film.duration = job.stats?.durationSec || film.duration;
       this.putFilm(film);
       if (film.state === "done") {
@@ -1195,7 +1152,9 @@ export class RenderKitQueue {
       }
       const posterUrl = seg.kind === "clip" ? seg.posterUrl || src?.result?.posterUrl || null : src.result.posterUrl || null;
       const duration = seg.kind === "clip" ? seg.duration || src?.stats?.durationSec || src?.duration || null : src.stats?.durationSec || seg.duration;
-      resolved.push({ url, posterUrl, title: seg.name || src?.title || `Segment ${i + 1}`, duration, width: src?.width || null, height: src?.height || null, fps: src?.fps || null, specFps: src ? this.getSpec(src.id)?.fps : null });
+      // A job published as HLS + byte parts (large output) is fetched as its parts and reassembled by the stitcher.
+      const parts = Array.isArray(src?.result?.mp4Parts) && src.result.mp4Parts.length ? src.result.mp4Parts.map((p) => p.url) : null;
+      resolved.push({ url, parts, posterUrl, title: seg.name || src?.title || `Segment ${i + 1}`, duration, width: src?.width || null, height: src?.height || null, fps: src?.fps || null, specFps: src ? this.getSpec(src.id)?.fps : null });
     }
     let t = 0;
     film.chapters = film.chapters.map((c, i) => {
@@ -1213,7 +1172,7 @@ export class RenderKitQueue {
     const height = resolved.find((r) => r.height)?.height || null;
     const stitchSpec = {
       title: film.title, transition: film.transition,
-      segments: resolved.map(({ url, posterUrl, title, duration }) => ({ url, posterUrl, title, duration })),
+      segments: resolved.map(({ url, parts, posterUrl, title, duration }) => ({ url, ...(parts ? { parts } : {}), posterUrl, title, duration })),
       aspect: film.aspect, fps: first?.specFps || first?.fps || null, width, height,
     };
     const stitch = this.newJob(

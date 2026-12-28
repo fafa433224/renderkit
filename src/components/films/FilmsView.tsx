@@ -9,7 +9,7 @@ import { useToast } from "../../lib/toast";
 import { copyText } from "../../lib/copy";
 import { useCapabilities } from "../../lib/capabilities";
 import { num } from "../../lib/cn";
-import { Badge, Button, ButtonLink, Card, CardHeader, EmptyState, Field, FILM_STATE, FilmStateBadge, NumberInput, ProgressBar, Section, SegmentedControl, Select, Slider, Skeleton, StateBadge, TagsInput, TextArea, TextInput } from "../ui";
+import { Badge, Button, ButtonLink, Card, CardHeader, EmptyState, Field, FILM_STATE, FilmStateBadge, MediaVideo, NumberInput, PartDownloads, ProgressBar, Section, SegmentedControl, Select, Slider, Skeleton, StateBadge, TagsInput, TextArea, TextInput } from "../ui";
 
 export default function FilmsView({ filmId }: { filmId?: string }) {
   const [draft, setDraft] = useState<FilmDraft>(() => loadFilmDraft());
@@ -209,7 +209,7 @@ function FilmDetail({ filmId, fallback }: { filmId: string; fallback?: FilmRecor
 
       <div className="mt-4 space-y-3">
         {resultUrl ? (
-          <video key={resultUrl} ref={videoRef} controls preload="metadata" poster={poster || undefined} src={resultUrl} onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} className="aspect-video w-full rounded-lg border border-line bg-black" aria-label={`${film.title}`} />
+          <MediaVideo key={resultUrl} ref={videoRef} controls preload="metadata" poster={poster || undefined} src={resultUrl || ""} onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} className="aspect-video w-full rounded-lg border border-line bg-black" aria-label={`${film.title}`} />
         ) : (
           <div className="relative flex aspect-video w-full flex-col items-center justify-center gap-3 overflow-hidden rounded-lg border border-dashed border-line-2 bg-surface-2 text-ink-3">
             <Film className="size-6" />
@@ -268,7 +268,11 @@ function FilmDetail({ filmId, fallback }: { filmId: string; fallback?: FilmRecor
 
         {film.result && (
           <div className="flex flex-wrap items-center gap-2">
-            <ButtonLink size="xs" variant="primary" href={film.result.videoUrl} download target="_blank" rel="noreferrer">Download {film.result.bytes ? fmtBytes(film.result.bytes) : ""}</ButtonLink>
+            {film.result.mp4Parts?.length ? (
+              <ButtonLink size="xs" variant="primary" href={film.result.mp4Parts[0].url} target="_blank" rel="noreferrer">MP4 in {film.result.mp4Parts.length} parts {film.result.bytes ? fmtBytes(film.result.bytes) : ""}</ButtonLink>
+            ) : (
+              <ButtonLink size="xs" variant="primary" href={film.result.videoUrl} download target="_blank" rel="noreferrer">Download {film.result.bytes ? fmtBytes(film.result.bytes) : ""}</ButtonLink>
+            )}
             <Button size="xs" onClick={async () => (await copyText(film.result?.videoUrl || "")) && toast.copied("Link copied")}>Copy link</Button>
             {film.result.galleryUrl && <ButtonLink size="xs" variant="ghost" href={film.result.galleryUrl} target="_blank" rel="noreferrer">Gallery</ButtonLink>}
             {film.result.releaseUrl && <ButtonLink size="xs" variant="ghost" href={film.result.releaseUrl} target="_blank" rel="noreferrer">Release</ButtonLink>}

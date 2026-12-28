@@ -616,3 +616,17 @@ html:has(dialog[open]) { overflow: hidden; }
 @media (hover: none) {
   .card-play { display: none; }
 }
+
+/* download of large outputs: exact byte parts of the MP4 (HLS items) */
+.btn-parts { position: relative; display: inline-block; }
+.btn-parts > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: .45rem; }
+.btn-parts > summary::-webkit-details-marker { display: none; }
+.btn-parts[open] > summary::after { content: "▲"; font-size: .7rem; opacity: .7; margin-left: .3rem; }
+.btn-parts-list {
+  position: absolute; left: 0; top: calc(100% + .35rem); z-index: 20; min-width: 17rem; max-width: 24rem;
+  padding: .6rem .7rem; border-radius: .7rem; border: 1px solid var(--border); background: var(--surface-1);
+  box-shadow: 0 12px 30px -12px rgb(0 0 0 / .35); display: flex; flex-direction: column; gap: .35rem;
+  font-size: .78rem; color: var(--ink-2);
+}
+.btn-parts-list .btn { justify-content: flex-start; }
+.btn-parts-list .cmd { display: block; margin-top: .25rem; padding: .4rem .5rem; border-radius: .45rem; background: rgb(0 0 0 / .25); font-size: .7rem; white-space: nowrap; overflow-x: auto; }

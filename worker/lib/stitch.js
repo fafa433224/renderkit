@@ -28,10 +28,35 @@ function probe(file) {
   }
 }
 
-async function download(url, file, index, total) {
+/** Fetch `url` to `file` (resumable, retried). Returns the path written. */
+function fetch(url, dest) {
+  const r = spawnSync(tools.curl(), ["-L", "--fail", "--silent", "--show-error", "--retry", "3", "--retry-delay", "2", "--max-time", "600", "-o", dest, url], { encoding: "utf8", timeout: 660000 });
+  if (r.status !== 0 || !fileExists(dest) || fs.statSync(dest).size < 1000) throw new Error(`Download of ${url} failed (${(r.stderr || "").trim().slice(0, 200)}).`);
+  return dest;
+}
+
+/**
+ * Download a segment MP4. Large outputs publish as byte parts (the exact MP4 in pieces ≤ 90 MiB): the
+ * parts are fetched and appended in order, which reproduces the original file byte for byte.
+ */
+async function download(seg, file, index, total) {
   if (fileExists(file) && fs.statSync(file).size > 1000) return;
-  const r = spawnSync(tools.curl(), ["-L", "--fail", "--silent", "--show-error", "--retry", "3", "--retry-delay", "2", "--max-time", "600", "-o", file, url], { encoding: "utf8", timeout: 660000 });
-  if (r.status !== 0 || !fileExists(file) || fs.statSync(file).size < 1000) throw new Error(`Segment ${index + 1}/${total} could not be downloaded (${(r.stderr || "").trim().slice(0, 200)}).`);
+  try {
+    if (Array.isArray(seg.parts) && seg.parts.length) {
+      fs.writeFileSync(file, "");
+      for (let k = 0; k < seg.parts.length; k++) {
+        const part = path.join(path.dirname(file), `.${path.basename(file)}.part${k}`);
+        fetch(seg.parts[k], part);
+        fs.appendFileSync(file, fs.readFileSync(part));
+        fs.rmSync(part, { force: true });
+      }
+      if (fs.statSync(file).size < 1000) throw new Error(`empty file (${seg.parts.length} parts)`);
+      return;
+    }
+    fetch(seg.url || seg.videoUrl, file);
+  } catch (err) {
+    throw new Error(`Segment ${index + 1}/${total} could not be downloaded: ${err.message}`, { cause: err });
+  }
 }
 
 /** Run ffmpeg, reporting progress through `onProgress(fraction, frame, totalFrames)`. */
@@ -78,7 +103,7 @@ export async function stitchFilm({ payload, jobDir = JOB_DIR, progress = () => {
   for (let i = 0; i < segs.length; i++) {
     progress("download", 22, { msg: `Downloading segment ${i + 1}/${segs.length}` });
     const f = path.join(work, `seg_${String(i).padStart(2, "0")}.mp4`);
-    await download(segs[i].url || segs[i].videoUrl, f, i, segs.length);
+    await download(segs[i], f, i, segs.length);
     files.push({ file: f, info: probe(f) });
   }
   const width = Math.round((payload.width || files[0].info.width || 1280) / 2) * 2;
