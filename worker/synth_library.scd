@@ -156,13 +156,15 @@
         Out.ar(out, Balance2.ar(sig[0], sig[1], pan));
     }).writeDefFile;
 
-    // 15. Generative: Granular Cloud via TGrains (bus 16)
-    SynthDef(\rk_granular, { |out=16, bufnum=0, dur=2.5, amp=0.45, density=18, grainDur=0.08, rate=1.0, pan=0|
-        var env = EnvGen.kr(Env.linen(0.1, dur * 0.75, dur * 0.15, 1, \sine), doneAction: 2);
-        var trig = Dust.ar(density);
-        var pos = Line.kr(0.05, 0.9, dur) * BufDur.kr(bufnum);
-        var grains = TGrains.ar(2, trig, bufnum, rate, pos, grainDur, pan + TRand.kr(-0.4, 0.4, trig), 0.4);
-        var sig = LeakDC.ar(Median.ar(3, grains * env * amp));
+    // 15. Generative: Granular Cloud via GrainFM (bus 16, zero external buffer dependency)
+    SynthDef(\rk_granular, { |out=16, dur=2.5, amp=0.45, freq=260, density=22, grainDur=0.075, pan=0|
+        var env, trig, modRatio, index, grains, sig;
+        env = EnvGen.kr(Env.linen(0.1, dur * 0.75, dur * 0.15, 1, \sine), doneAction: 2);
+        trig = Dust.ar(density);
+        modRatio = Line.kr(1.414, 2.236, dur);
+        index = LFNoise1.kr(3).range(0.6, 3.2);
+        grains = GrainFM.ar(2, trig, grainDur, freq * LFNoise0.kr(density * 0.5).range(0.75, 1.5), freq * modRatio, index, pan + TRand.kr(-0.45, 0.45, trig));
+        sig = LeakDC.ar(Median.ar(3, (grains * 0.55) * env * amp));
         Out.ar(out, sig);
     }).writeDefFile;
 
