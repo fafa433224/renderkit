@@ -1,5 +1,28 @@
 [
   {
+    "id": "job_2d6a25ba3a41",
+    "title": "v2 smoke audio",
+    "concept": "Procedural audiovisual render",
+    "aspect": "16:9",
+    "width": 1280,
+    "height": 720,
+    "fps": 30,
+    "duration": 6,
+    "videoUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_2d6a25ba3a41.mp3",
+    "posterUrl": null,
+    "audioUrl": "https://github.com/fafa433224/renderkit/releases/download/videos-v2/job_2d6a25ba3a41.mp3",
+    "createdAt": "2026-12-28T17:17:42.176Z",
+    "tags": [],
+    "scene": "audio",
+    "musicStyle": "lofi",
+    "hasVoiceover": false,
+    "version": "v2",
+    "filmId": null,
+    "chapter": null,
+    "renderSeconds": null,
+    "output": "mp3"
+  },
+  {
     "id": "job_12ba15e90d65",
     "title": "v2 smoke plain",
     "concept": "Procedural audiovisual render",
