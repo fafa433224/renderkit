@@ -395,6 +395,8 @@ describe("RenderKit v2 end to end (wrangler dev --local + instabox-mock)", () =>
       GALLERY_BASE_URL: "https://fafa433224.github.io/renderkit/",
       JOBS_PER_HOUR_PER_IP: "40",
       JOBS_PER_DAY_PER_IP: "200",
+      // lower it to force every asset through the ranged / FixedLengthStream upload path
+      BIG_ASSET_BYTES: process.env.BIG_ASSET_BYTES || "16777216",
     };
     const varArgs = Object.entries(vars).flatMap(([k, v]) => ["--var", `${k}:${v}`]);
     workerProc = start(
