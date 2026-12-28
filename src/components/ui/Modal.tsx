@@ -32,7 +32,17 @@ export function Modal({ open, onClose, title, description, children, footer, hea
     returnFocus.current = document.activeElement;
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && dismissable) onClose(); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && dismissable) onClose();
+      if (e.key === "Tab" && panelRef.current) {
+        // keep focus inside the dialog
+        const f = Array.from(panelRef.current.querySelectorAll<HTMLElement>("button:not([disabled]), a[href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex='-1'])")).filter((el) => el.offsetParent !== null || el === document.activeElement);
+        if (!f.length) return;
+        const first = f[0], last = f[f.length - 1];
+        if (e.shiftKey && (document.activeElement === first || document.activeElement === panelRef.current)) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      }
+    };
     window.addEventListener("keydown", onKey);
     // focus the first focusable element (or the panel)
     const t = window.setTimeout(() => {
