@@ -10,6 +10,9 @@ id = "7c655efb94324d94a0f60e0246edac9b"
 [vars]
 SNAPSHOT_ID = "renderkit-v1"
 
+[triggers]
+crons = ["* * * * *"]
+
 # Configure sensitive values exclusively via Wrangler secrets:
 #   wrangler secret put INSTABOX_API_KEY
 #   wrangler secret put GH_PAT
